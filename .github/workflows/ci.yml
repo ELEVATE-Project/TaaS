@@ -1,9 +1,14 @@
+# What this workflow runs: lint (ruff), the whole pytest suite on Python 3.10 and 3.12 against a real Postgres, a check that
+# docs/openapi.json is what the code produces, and a build of the Docker image followed by a start-up check of the built image.
+# No secret and no provider is used: the tests replace every provider with a fake, and the image check starts the service with
+# dummy settings and calls /health only.
 name: CI
 
+# Runs on every pull request and on pushes to main and the release branches (the same triggers as analytics-service).
 on:
-  push:
-    branches: [main]
   pull_request:
+  push:
+    branches: [main, "release-*"]
 
 permissions:
   contents: read
@@ -15,6 +20,7 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,6 +35,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15   # a normal run is 3 to 5 minutes; this stops a hang early
     strategy:
       fail-fast: false
       matrix:
@@ -48,8 +55,11 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      # The Postgres tests create and drop their own scratch databases inside this server.
+      # A Postgres SERVER (the postgres role is a superuser): the tests create one scratch database next to the one this URL names
+      # and drop it at the end of the run; they never modify the database named here.
       TAAS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/postgres
+      # With the server reachable no test is skipped; without it every Postgres test skips silently. The job allows no skip at all.
+      MAX_SKIPPED_TESTS: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,10 +74,31 @@ jobs:
         run: pip install -c constraints.txt -e ".[dev]"
       - if: matrix.python-version != '3.12'
         run: pip install -e ".[dev]"
-      - run: pytest
+      - name: Run the tests
+        run: pytest -rs --durations=10 --junitxml=junit.xml -p no:cacheprovider
+
+      # a green run in which the Postgres tests silently skipped would prove nothing
+      - name: Assert the Postgres tests really ran
+        if: always()
+        run: |
+          python - <<'PY'
+          import os, sys
+          import xml.etree.ElementTree as ET
+          if not os.path.exists("junit.xml"):
+              sys.exit("junit.xml was not written: pytest did not finish (see the previous step)")
+          cases = list(ET.parse("junit.xml").getroot().iter("testcase"))
+          skipped = [c for c in cases if c.find("skipped") is not None and c.find("skipped").get("type") != "pytest.xfail"]
+          limit = int(os.environ["MAX_SKIPPED_TESTS"])
+          print(f"{len(cases)} tests, {len(skipped)} skipped (allowed: {limit})")
+          if len(cases) < 1000:
+              sys.exit("fewer than 1000 tests were collected: part of the suite did not run")
+          if len(skipped) > limit:
+              sys.exit("too many skipped tests: the real-Postgres tests did not run")
+          PY
 
   openapi:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -83,13 +114,36 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - name: Build the image
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: false
+          load: true
           tags: translation-service:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The image must start and answer /health with dummy settings (no database is reached by /health, and the engine does not connect
+      # until the first query). This catches a broken image (missing file, wrong entrypoint, import error) before anything is pushed.
+      - name: Start the image and call /health
+        run: |
+          docker run -d --name taas-ci -p 8000:8000 \
+            -e DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/taas \
+            -e BHASHINI_TOKEN=dummy-token-for-the-start-up-check \
+            translation-service:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              echo
+              docker rm -f taas-ci
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs taas-ci
+          docker rm -f taas-ci
+          echo "the image did not answer /health within 30 seconds"
+          exit 1
