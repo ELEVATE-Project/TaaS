@@ -1,0 +1,138 @@
+# Builds the image and pushes it to Docker Hub. Started by hand from the Actions tab (like analytics-service): it asks for the tag.
+# Needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN. Before it pushes, the built image is started and must answer
+# /health, so a broken image is never published. Two tags are pushed: the version you typed and `latest`.
+name: Build and Push Docker Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_version:
+        description: "Docker image tag version (for example 0.1.0)"
+        required: true
+      allow_overwrite:
+        description: "Overwrite the tag if it already exists on Docker Hub"
+        type: boolean
+        default: false
+
+env:
+  DOCKER_IMAGE_NAME: taas # the image name on Docker Hub
+  DOCKER_REGISTRY: docker.io
+  DOCKER_NAMESPACE: shikshalokamqa
+
+permissions:
+  contents: read
+
+jobs:
+  docker-image-build-and-push:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate the tag
+        id: get-version
+        env:
+          # passed through the environment, never pasted into the script: a tag containing shell syntax must not run
+          TAG_VERSION: ${{ github.event.inputs.tag_version }}
+        run: |
+          if [ -z "${TAG_VERSION}" ]; then
+            echo "Error: the Docker image tag version must be provided."
+            exit 1
+          fi
+          if ! printf '%s' "${TAG_VERSION}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+            echo "Error: '${TAG_VERSION}' is not a valid Docker tag (letters, digits, dot, underscore, dash; at most 128 characters)."
+            exit 1
+          fi
+          if [ "${TAG_VERSION}" = "latest" ]; then
+            echo "Error: 'latest' is pushed automatically; give a version number."
+            exit 1
+          fi
+          echo "version=${TAG_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check if the version exists on Docker Hub
+        env:
+          VERSION: ${{ steps.get-version.outputs.version }}
+          ALLOW_OVERWRITE: ${{ github.event.inputs.allow_overwrite }}
+        run: |
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" "https://hub.docker.com/v2/namespaces/${DOCKER_NAMESPACE}/repositories/${DOCKER_IMAGE_NAME}/tags/${VERSION}")
+          if [ "${RESPONSE}" -eq 200 ]; then
+            if [ "${ALLOW_OVERWRITE}" = "true" ]; then
+              echo "Warning: tag '${VERSION}' already exists on Docker Hub and will be overwritten (allow_overwrite is on)."
+            else
+              echo "Error: tag '${VERSION}' already exists on Docker Hub. Use a new version, or run again with allow_overwrite."
+              exit 1
+            fi
+          else
+            echo "Tag '${VERSION}' does not exist yet: proceeding with the build."
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build the image (not pushed yet)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: translation-service:candidate
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The candidate must start and answer /health before it is published.
+      - name: Start the candidate and call /health
+        run: |
+          docker run -d --name taas-candidate -p 8000:8000 \
+            -e DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/taas \
+            -e BHASHINI_TOKEN=dummy-token-for-the-start-up-check \
+            translation-service:candidate
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              echo
+              docker rm -f taas-candidate
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs taas-candidate
+          docker rm -f taas-candidate
+          echo "the candidate image did not answer /health within 30 seconds"
+          exit 1
+
+      - name: Push the image
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            docker.io/${{ env.DOCKER_NAMESPACE }}/${{ env.DOCKER_IMAGE_NAME }}:${{ steps.get-version.outputs.version }}
+            docker.io/${{ env.DOCKER_NAMESPACE }}/${{ env.DOCKER_IMAGE_NAME }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.get-version.outputs.version }}
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image digest
+        run: echo "Image pushed with digest ${{ steps.build.outputs.digest }}"
+
+      - name: Print pushed tags
+        run: |
+          echo "Pushed tags:"
+          echo "docker.io/${DOCKER_NAMESPACE}/${DOCKER_IMAGE_NAME}:${{ steps.get-version.outputs.version }}"
+          echo "docker.io/${DOCKER_NAMESPACE}/${DOCKER_IMAGE_NAME}:latest"
