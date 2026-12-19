@@ -1,0 +1,113 @@
+# Local stack: Postgres, a one-shot migration, and the service.
+#
+#   export BHASHINI_TOKEN=...        # from your shell or a .env file: it has no default, and `docker compose` stops without it
+#   docker compose up --build
+#
+# Everything else has a safe local default and can be overridden from the host environment or a `.env` file next to this file.
+# The service listens on http://localhost:${PORT:-8000}; Postgres is published on 127.0.0.1:${POSTGRES_HOST_PORT:-5433} for scripts/add_service.py.
+
+x-database-url: &database-url postgresql+asyncpg://${POSTGRES_USER:-taas}:${POSTGRES_PASSWORD:-taas}@db:5432/${POSTGRES_DB:-taas}
+
+x-app-environment: &app-environment
+  ENV: ${ENV:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  LOG_PAYLOADS: ${LOG_PAYLOADS:-false}
+  DATABASE_URL: *database-url
+  DATABASE_POOL_MIN_SIZE: ${DATABASE_POOL_MIN_SIZE:-1}
+  DATABASE_POOL_MAX_SIZE: ${DATABASE_POOL_MAX_SIZE:-10}
+  ALLOWED_PROVIDERS: ${ALLOWED_PROVIDERS:-bhashini}
+  DEFAULT_TRANSLATION_PROVIDER: ${DEFAULT_TRANSLATION_PROVIDER:-}
+  DEFAULT_TRANSLATION_MODEL: ${DEFAULT_TRANSLATION_MODEL:-}
+  DEFAULT_TRANSLITERATION_PROVIDER: ${DEFAULT_TRANSLITERATION_PROVIDER:-}
+  DEFAULT_TRANSLITERATION_MODEL: ${DEFAULT_TRANSLITERATION_MODEL:-}
+  BHASHINI_TOKEN: ${BHASHINI_TOKEN:?set BHASHINI_TOKEN (export it or put it in .env)}
+  BHASHINI_URL: ${BHASHINI_URL:-https://dhruva-api.bhashini.gov.in/services/inference/pipeline}
+  BHASHINI_TIMEOUT_SECONDS: ${BHASHINI_TIMEOUT_SECONDS:-60.0}
+  BHASHINI_MAX_RETRIES: ${BHASHINI_MAX_RETRIES:-3}
+  BHASHINI_MAX_BATCH_SIZE: ${BHASHINI_MAX_BATCH_SIZE:-10}
+  BHASHINI_TRANSLATION_MODELS: ${BHASHINI_TRANSLATION_MODELS:-bhashini/bodhan/Indic-trans-v4,ai4bharat/indictrans-v2-all-gpu--t4,bhashini/iiith/nmt-all}
+  BHASHINI_TRANSLITERATION_MODELS: ${BHASHINI_TRANSLITERATION_MODELS:-ai4bharat/indicxlit--cpu-fsv2}
+  GOOGLE_PROJECT_ID: ${GOOGLE_PROJECT_ID:-}
+  GOOGLE_LOCATION: ${GOOGLE_LOCATION:-global}
+  GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+  GOOGLE_TRANSLATION_MODELS: ${GOOGLE_TRANSLATION_MODELS:-general/nmt}
+  GOOGLE_TRANSLITERATION_MODELS: ${GOOGLE_TRANSLITERATION_MODELS:-}
+  GOOGLE_MAX_BATCH_SIZE: ${GOOGLE_MAX_BATCH_SIZE:-50}
+  GOOGLE_TIMEOUT_SECONDS: ${GOOGLE_TIMEOUT_SECONDS:-60.0}
+  GOOGLE_MAX_RETRIES: ${GOOGLE_MAX_RETRIES:-3}
+  MAX_ITEMS_PER_REQUEST: ${MAX_ITEMS_PER_REQUEST:-200}
+  MAX_TEXT_CHARS: ${MAX_TEXT_CHARS:-5000}
+  MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-8388608}
+  MAX_CONCURRENT_PROVIDER_CALLS: ${MAX_CONCURRENT_PROVIDER_CALLS:-8}
+  REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-120.0}
+  RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-0}
+  PROVIDER_RETRY_BACKOFF_SECONDS: ${PROVIDER_RETRY_BACKOFF_SECONDS:-1.0}
+  ENABLE_COMPARE: ${ENABLE_COMPARE:-false}
+  COMPARE_MAX_ITEMS: ${COMPARE_MAX_ITEMS:-20}
+  COMPARE_MAX_TARGETS: ${COMPARE_MAX_TARGETS:-4}
+  REQUEST_LOG_DB: ${REQUEST_LOG_DB:-true}
+  REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-90}
+  GLOSSARY_MAX_TERM_CHARS: ${GLOSSARY_MAX_TERM_CHARS:-100}
+  GLOSSARY_EXPORT_MAX_ROWS: ${GLOSSARY_EXPORT_MAX_ROWS:-5000}
+  GLOSSARY_CACHE_SECONDS: ${GLOSSARY_CACHE_SECONDS:-60}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taas}
+      POSTGRES_DB: ${POSTGRES_DB:-taas}
+    volumes:
+      - taas-pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    image: translation-service:local
+    command: ["alembic", "upgrade", "head"]
+    # the migration reads DATABASE_URL and nothing else: no provider token is passed to it
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build: .
+    image: translation-service:local
+    environment: *app-environment
+    # a request may run REQUEST_TIMEOUT_SECONDS (120 by default): give running requests that long, plus a margin, to finish on `docker compose stop`
+    stop_grace_period: 130s
+    ports:
+      - "${PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Tenants, calling services and tokens: `docker compose --profile tools run --rm admin list`. Only DATABASE_URL reaches it.
+  # (Compose checks the whole file, so BHASHINI_TOKEN must be set to something for this command too; the value is not passed on.)
+  admin:
+    build: .
+    image: translation-service:local
+    profiles: [tools]
+    entrypoint: ["python", "scripts/add_service.py"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  taas-pgdata:
