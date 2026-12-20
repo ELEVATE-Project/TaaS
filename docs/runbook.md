@@ -1,6 +1,6 @@
 # Runbook
 
-Day-to-day operation of the translation service. Settings are in `configuration.md`. All commands run from the project root.
+Day-to-day operation of TaaS. Settings are in [Configuration](configuration.md). All commands run from the root of the repository.
 
 ## Start
 
@@ -45,15 +45,15 @@ command (from the image: `docker run --rm -e DATABASE_URL=... translation-servic
 There is no API for this on purpose. `scripts/add_service.py` talks to the database with `DATABASE_URL`:
 
 ```
-python scripts/add_service.py create-tenant --id mitra --name "Mitra"
-python scripts/add_service.py create-service --name analytics-service --tenant mitra
+python scripts/add_service.py create-tenant --id demo --name "Demo programme"
+python scripts/add_service.py create-service --name survey-analysis --tenant demo
 python scripts/add_service.py list
 ```
 
 Inside Docker Compose use the `admin` service (profile `tools`): it gets `DATABASE_URL` only, so no provider token is passed to it:
 
 ```
-docker compose --profile tools run --rm admin create-tenant --id mitra --name "Mitra"
+docker compose --profile tools run --rm admin create-tenant --id demo --name "Demo programme"
 docker compose --profile tools run --rm admin list
 ```
 
@@ -64,7 +64,7 @@ script with `DATABASE_URL` pointing at the published port (`postgresql+asyncpg:/
 ### Rotate a token
 
 ```
-python scripts/add_service.py rotate-token --service analytics-service
+python scripts/add_service.py rotate-token --service survey-analysis
 ```
 
 It prints the new `svc_...` token once; only its SHA-256 hash is stored, so it cannot be shown again. **The old token stops working at the
@@ -166,7 +166,7 @@ turns out larger while it is read.
 - **Stopping.** `docker compose stop` waits up to 130 seconds (`stop_grace_period`) and uvicorn is started with
   `--timeout-graceful-shutdown 125`, so a request that is running (up to `REQUEST_TIMEOUT_SECONDS`, 120 by default) can finish. If you raise
   `REQUEST_TIMEOUT_SECONDS`, raise both numbers (the Dockerfile `CMD` and `stop_grace_period`) above it.
-- **Google** is implemented but switched off and not verified against the real service: see `enabling-google.md` before turning it on.
+- **Google** is implemented but switched off and not verified against the real service: see [Enabling Google](enabling-google.md) before turning it on.
 
 ## Add a provider
 

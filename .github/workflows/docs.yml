@@ -1,0 +1,56 @@
+# Builds the documentation site (MkDocs Material, docs/ and mkdocs.yml) and publishes it to GitHub Pages.
+# The build runs on every pull request that touches the documentation (a broken link fails it); the publish runs on pushes to main only.
+# One-time setting in the repository: Settings, Pages, Source = "GitHub Actions".
+name: Docs
+
+on:
+  pull_request:
+    paths: ["docs/**", "mkdocs.yml", "requirements-docs.txt", "README.md", "src/translation_service/openapi.py", ".github/workflows/docs.yml"]
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", "requirements-docs.txt", "README.md", "src/translation_service/openapi.py", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-docs.txt
+      - run: pip install -r requirements-docs.txt
+      - run: pip install -c constraints.txt -e .
+      # the API reference is rendered from docs/openapi.json: it must be what the code produces
+      - run: translation-service export-openapi docs/openapi.json --check
+      - run: mkdocs build --strict
+        env:
+          NO_MKDOCS_2_WARNING: "1"   # Material prints a notice about MkDocs 2.0; requirements-docs.txt pins MkDocs 1.6
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

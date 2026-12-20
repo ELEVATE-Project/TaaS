@@ -1,9 +1,8 @@
 # Enabling Google Translate later
 
 Status: the Google adapter (`src/translation_service/providers/google.py`) is written and unit-tested against a fake client, so the
-mechanism is in place. It has NEVER been called against the live Google API, because no Google Cloud project was available. It is
-switched off by default (`ALLOWED_PROVIDERS=bhashini`) and nothing else in the service depends on it. This page is the checklist for
-turning it on.
+mechanism is in place. It has **not been called against the live Google API yet**. It is switched off by default
+(`ALLOWED_PROVIDERS=bhashini`) and nothing else in the service depends on it. This page is the checklist for turning it on.
 
 What Google can and cannot do here:
 - Translation: yes (Cloud Translation, Advanced edition, v3, model `general/nmt`).
@@ -12,8 +11,8 @@ What Google can and cannot do here:
   transliteration: provider and model are chosen separately for the two tasks.
 - Languages: the adapter maps the Indian languages Google lists for its NMT model. Bodo (`brx`), Santali (`sat`) and Kashmiri (`ks`)
   are left unmapped because no code was found for them; a request for them is refused with a 422.
-- Privacy: respondent text sent to Google leaves India's public-sector stack. Sending it was approved by the owner on 2026-12-16.
-  Leave Google out of `ALLOWED_PROVIDERS` in any deployment where that should not happen.
+- Privacy: the text you send to Google leaves India's public-sector stack. Decide whether that is acceptable for your data before you
+  switch Google on, and leave it out of `ALLOWED_PROVIDERS` in any deployment where it is not.
 
 ## Steps
 
@@ -27,13 +26,13 @@ What Google can and cannot do here:
    GOOGLE_LOCATION=global
    GOOGLE_APPLICATION_CREDENTIALS=<path of the key file on the machine or in the container>
    ```
-   With Docker Compose the key file needs a volume mount (README, "Google Translate", has the override example).
+   With Docker Compose the key file needs a volume mount: [Configuration](configuration.md#google-cloud-translation) has the override example.
 4. Start the service. It stops at startup, naming the variable, if the project id is empty or the key file is missing or unreadable.
    `GET /v1/providers` should now list `google` with its models and languages.
 5. Verify with a handful of calls, never in bulk (set `ENABLE_COMPARE=true` for a side-by-side check against Bhashini):
    - translate one short text in each language you care about, `provider: "google"`, `model: "general/nmt"`;
    - check that every language you expect is accepted and that the quality is acceptable to your reviewers;
-   - for any language Google refuses or gets wrong, leave it out of the persona's configuration.
+   - for any language Google refuses or gets wrong, do not send it to Google: use a Bhashini model for it.
 6. Optional, later: a Google glossary resource built from the same glossary entries (needs a Cloud Storage bucket). Until then the
    service's own glossary (`options.glossary`) also corrects Google output.
 

@@ -1,0 +1,86 @@
+/* ELEVATE brand: red #B0443D and green #67AB54 from the logo, on a white header. */
+:root,
+[data-md-color-scheme="default"] {
+  --taas-red: #b0443d;
+  --taas-green: #67ab54;
+  --md-primary-fg-color: #ffffff;
+  --md-primary-bg-color: #3d3d3d;
+  --md-accent-fg-color: #4f8f3d;
+  --md-accent-fg-color--transparent: rgba(103, 171, 84, 0.1);
+  --md-typeset-a-color: var(--taas-red);
+  --md-code-hl-color: rgba(103, 171, 84, 0.15);
+}
+
+/* the green line under the header echoes the line of the logo */
+.md-header {
+  border-bottom: 3px solid var(--taas-green);
+  box-shadow: none;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  height: 2rem;
+  width: auto;
+}
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active code {
+  color: var(--taas-red);
+}
+
+.md-typeset h1 {
+  color: #3d3d3d;
+  font-weight: 700;
+}
+
+.md-typeset h2 {
+  border-bottom: 2px solid rgba(103, 171, 84, 0.35);
+  padding-bottom: 0.2em;
+}
+
+.md-typeset .md-button {
+  border-radius: 4px;
+}
+
+.md-typeset .md-button--primary {
+  background-color: var(--taas-red);
+  border-color: var(--taas-red);
+  color: #ffffff;
+}
+
+.md-typeset .md-button--primary:hover {
+  background-color: #8f352f;
+  border-color: #8f352f;
+}
+
+.md-typeset .md-button:not(.md-button--primary) {
+  color: var(--taas-red);
+  border-color: var(--taas-red);
+}
+
+.taas-hero {
+  text-align: center;
+  margin: 1rem 0 2rem;
+}
+
+.taas-hero img {
+  max-width: 22rem;
+  width: 100%;
+  height: auto;
+}
+
+/* the API reference page uses the whole width: Redoc brings its own menu */
+.md-content__inner:has(#redoc-container) {
+  margin: 0;
+  padding: 0;
+}
+
+.md-grid:has(#redoc-container) {
+  max-width: none;
+}
+
+.md-content__inner:has(#redoc-container)::before,
+.md-content__inner:has(#redoc-container) > h1,
+.md-content__inner:has(#redoc-container) .md-content__button {
+  display: none;
+}

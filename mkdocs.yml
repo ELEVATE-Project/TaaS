@@ -1,0 +1,80 @@
+site_name: TaaS
+site_description: Translation as a Service. Translate and transliterate Indian-language text, with tenant auth and a glossary of corrections.
+site_url: https://elevate-project.github.io/TaaS/
+repo_url: https://github.com/ELEVATE-Project/TaaS
+repo_name: ELEVATE-Project/TaaS
+edit_uri: edit/main/docs/
+copyright: ELEVATE, Education Leadership Platform by ShikshaLokam. Released under the MIT licence.
+
+# a broken link or a page missing from the navigation fails the build
+strict: true
+
+theme:
+  name: material
+  logo: assets/elevate-logo.png
+  favicon: assets/elevate-logo.png
+  language: en
+  palette:
+    scheme: default
+    primary: white
+    accent: green
+  font:
+    text: Roboto
+    code: Roboto Mono
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - content.tabs.link
+    - content.action.edit
+
+extra_css:
+  - assets/extra.css
+
+# the glossary message is addressed to the Bhashini team and is not part of the public documentation
+exclude_docs: |
+  bhashini-glossary-message.md
+  assets/js/README.txt
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/ELEVATE-Project/TaaS
+  generator: false
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - How it works: how-it-works.md
+  - API:
+      - Guide: api/index.md
+      - Reference: api/reference.md
+  - Guides:
+      - Providers and models: providers.md
+      - Glossary: glossary.md
+      - Enabling Google Translate: enabling-google.md
+  - Configuration: configuration.md
+  - Operations: runbook.md
