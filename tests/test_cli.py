@@ -121,7 +121,7 @@ def test_export_writes_valid_json_with_sorted_keys_and_a_trailing_newline(tmp_pa
     text = target.read_text(encoding="utf-8")
     assert text.endswith("}\n") and not text.endswith("\n\n")
     document = json.loads(text)
-    assert document["info"]["title"] == "translation-service"
+    assert document["info"]["title"] == "TaaS: Translation as a Service"
     assert "/health" in document["paths"] and "/ready" in document["paths"]
     assert "/v1/requests/{request_id}" in document["paths"]
     assert text == json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
@@ -151,7 +151,8 @@ def test_check_passes_on_a_current_file_and_writes_nothing(tmp_path, clean_envir
 def test_check_fails_when_the_file_differs_and_leaves_it_alone(tmp_path, clean_environment, capsys):
     target = tmp_path / "openapi.json"
     cli.main(["export-openapi", str(target)])
-    stale = target.read_text(encoding="utf-8").replace('"translation-service"', '"something-else"')
+    stale = target.read_text(encoding="utf-8").replace('"TaaS: Translation as a Service"', '"something-else"')
+    assert stale != target.read_text(encoding="utf-8")        # the replacement really changed the file
     target.write_text(stale, encoding="utf-8")
     assert cli.main(["export-openapi", str(target), "--check"]) == 1
     assert target.read_text(encoding="utf-8") == stale
