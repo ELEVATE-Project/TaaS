@@ -4,7 +4,8 @@
 
 # TaaS: Translation as a Service
 
-TaaS is a small FastAPI service that translates and transliterates Indian-language text through [Bhashini](https://bhashini.gov.in/). A calling
+TaaS is a small FastAPI service that translates and transliterates Indian-language text, translates Romanized text in one call, and guesses
+the language of a text, through [Bhashini](https://bhashini.gov.in/). A calling
 service sends a list of texts with a provider and a model and gets back one result per text, with failures reported per item. TaaS adds what the
 providers do not have: tenant authentication, a glossary of corrections for words a model translates wrongly, structured logs and request records
 that make every call traceable, and size and rate limits. It never stores request text. A Google Cloud Translation adapter is implemented but
@@ -12,9 +13,18 @@ switched off.
 
 **Documentation: <https://elevate-project.github.io/TaaS/>**
 
+> **Language detection is not stable.** `POST /v1/detect-language` is a guess, and the available models disagree with each other (a Hindi text,
+> Romanized Kannada and a short English sentence were each called something else by at least one of the three Bhashini models, some with a
+> confidence above 0.9). Do not act on one answer alone: a low `confidence` is a reason to check, but a high one is not proof; the `script` is the
+> most dependable part, and the language inside Latin script the weakest. Send what matters to a person. On 289 real answers the models differed a lot: IIIT-H was best on native scripts, `tld` called almost all Romanized text English. Details: [Providers and models](https://elevate-project.github.io/TaaS/providers/#measured-on-real-answers).
+
 ## Features
 
 - `POST /v1/translate` and `POST /v1/transliterate` for lists of texts; provider and model are chosen per request.
+- `POST /v1/transliterate-translate` for Romanized text (an Indian language in Latin letters, `nanage shikshaka aagabeku`): it is spelled in the
+  language's own script and translated in one provider call, and the answer has both.
+- `POST /v1/detect-language` guesses the language and script of each text, with a confidence and up to five guesses (usually one). **Caution: detection is
+  not reliable enough to act on alone, and a high confidence is no proof; see the note above.**
 - Partial results: a bad or failing text is marked `failed` and does not fail the batch.
 - Tenants and calling services with hashed bearer tokens; a service acts only for the tenants it is granted.
 - A glossary per tenant that flags or fixes known wrong translations, and exports in the Bhashini glossary template (xlsx, csv, json).
@@ -56,6 +66,34 @@ curl -s http://localhost:8000/v1/translate \
  "usage": {"items": 1, "chars": 18, "failed": 0}, "glossary": {"applied": 0, "flagged": 0}}
 ```
 
+Romanized text, an Indian language written in Latin letters, is spelled in its own script and translated in one call, and the answer has both:
+
+```bash
+curl -s http://localhost:8000/v1/transliterate-translate \
+  -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
+  -d '{"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+       "source_language": "kn", "target_language": "en", "items": [{"id": "answer-2", "text": "nanage shikshaka aagabeku"}]}'
+```
+
+```json
+{"results": [{"id": "answer-2", "status": "ok", "text": "I want to be a teacher.", "transliterated_text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು", "corrected": false, "glossary": []}], "...": "..."}
+```
+
+Guessing a language (read the caution in the note at the top first):
+
+```bash
+curl -s http://localhost:8000/v1/detect-language \
+  -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
+  -d '{"provider": "bhashini", "model": "bhashini/iiiith/indic-lang-detection-all", "top_k": 1,
+       "items": [{"id": "answer-3", "text": "nanage shikshaka aagabeku"}]}'
+```
+
+```json
+{"results": [{"id": "answer-3", "status": "ok", "predictions": [{"language": "unknown", "script": "Latn", "confidence": 0.86}]}], "...": "..."}
+```
+
+The values show the shape of the answer, not a measurement; `unknown` is the model saying it does not recognise the language, which is common for Romanized text.
+
 To build the image on its own, run `docker build -t taas .`. TaaS is not published as a ready-made image. The
 [Getting started](https://elevate-project.github.io/TaaS/getting-started/) page also covers running without Docker Compose.
 
@@ -70,6 +108,7 @@ people change:
 | `BHASHINI_TOKEN` | none, required | Your Bhashini API token (secret) |
 | `ALLOWED_PROVIDERS` | `bhashini` | Providers a request may use (`bhashini`, `google`) |
 | `DEFAULT_TRANSLATION_PROVIDER`, `DEFAULT_TRANSLATION_MODEL` | empty | Used when a request names no provider and model |
+| `DEFAULT_DETECTION_PROVIDER`, `DEFAULT_DETECTION_MODEL` | empty | The same for `/v1/detect-language`; empty means callers must name a provider and model |
 | `MAX_ITEMS_PER_REQUEST` | `200` | Most items in one request |
 | `MAX_TEXT_CHARS` | `5000` | Longest text; a longer one fails as an item |
 | `REQUEST_TIMEOUT_SECONDS` | `120.0` | Time allowed for a whole request |
@@ -88,6 +127,8 @@ Every `/v1` call needs `Authorization: Bearer <token>` and `X-Tenant-Id: <tenant
 |---|---|---|
 | POST | `/v1/translate` | Translate a list of texts |
 | POST | `/v1/transliterate` | Transliterate a list of texts |
+| POST | `/v1/transliterate-translate` | Translate Romanized text: spell it in the language's own script, then translate, in one call |
+| POST | `/v1/detect-language` | Guess the language of each text (a guess: see the note at the top) |
 | GET | `/v1/providers` | Providers, models, languages, defaults and limits |
 | POST | `/v1/compare` | Compare models side by side (off unless `ENABLE_COMPARE`) |
 | POST, GET | `/v1/glossary/entries` | Create or list glossary entries |
@@ -130,7 +171,7 @@ src/translation_service/
   main.py            create_app(): settings, middleware, routers
   config.py          Settings: every environment variable, validated at startup
   auth.py            bearer token -> calling service -> tenant
-  schemas.py         request and response models of translate and transliterate
+  schemas.py         request and response models of translate, transliterate, transliterate-translate and detect-language
   core.py            runs a task on a provider for a list of items, with partial failures
   errors.py          error kinds and HTTP errors
   log.py             structured logging and redaction
@@ -138,7 +179,7 @@ src/translation_service/
   limits.py          body size and rate limits
   request_log.py     the request_log table: write a row, purge old rows
   cli.py             translation-service command (purge-request-log, export-openapi)
-  api/               routes: translate, compare, glossary, health, requests
+  api/               routes: translate, transliterate-translate, detect, compare, glossary, health, requests
   providers/         the Provider interface, the registry, Bhashini, Google, language tables
   glossary/          entries, matching, rules, export in the Bhashini template format
   db/                models, sessions, Alembic migrations

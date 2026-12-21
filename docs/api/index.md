@@ -29,6 +29,8 @@ names and shapes are exact; the wording of a translation depends on the model.
 |---|---|---|---|
 | POST | `/v1/translate` | Translate a list of texts | yes |
 | POST | `/v1/transliterate` | Transliterate a list of texts | yes |
+| POST | `/v1/transliterate-translate` | Translate Romanized text (an Indian language in Latin letters) in one call | yes |
+| POST | `/v1/detect-language` | Guess the language of each text (**a guess, not a fact**: see the warning below) | yes |
 | GET | `/v1/providers` | Providers, models, languages, defaults and limits of this deployment | yes |
 | POST | `/v1/compare` | Run the same texts through several models (off unless `ENABLE_COMPARE`) | yes |
 | POST | `/v1/glossary/entries` | Create a glossary entry | yes |
@@ -144,6 +146,7 @@ The list form never echoes the offending input back. Typical single-message `422
 - `language pair pa -> en is not supported by model 'bhashini/bodhan/Indic-trans-v4' on bhashini for translation`
 - `too many items: 201 (the maximum is 200)`
 - `options.glossary applies only when target_language is 'en'`
+- `provider 'google' cannot transliterate and translate in one call (it has no transliteration); use bhashini` (see [`/v1/transliterate-translate`](#post-v1transliterate-translate))
 
 `502` and `503` from a provider look like this; the second part names what went wrong (`HTTP 503 (gave up after 4 attempt(s))`,
 `HTTP 401`, `network error (ConnectError)`, `request timeout`):
@@ -380,6 +383,144 @@ curl -s $TAAS/v1/transliterate \
 
 Sending `options` to this endpoint is a `422` (`Extra inputs are not permitted`).
 
+## POST /v1/transliterate-translate
+
+Translates **Romanized text**: an Indian language written in Latin letters, such as the Kannada `nanage shikshaka aagabeku`. Each text is first
+spelled in the language's own script (`ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು`) and then translated (`I want to be a teacher.`), in **one provider call**. The answer
+carries both, so a person can see where a wrong translation came from.
+
+It is a separate endpoint because only a provider that can do both steps may serve it. Bhashini can. Google has no transliteration, so a request
+that names `google` is refused with `422`. `source_language` is the language of the text (`kn`), never `en`.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `provider` | string | with `model` and `transliteration_model` | Provider name, for example `bhashini` |
+| `model` | string | with `provider` | The **translation** model, for example `bhashini/bodhan/Indic-trans-v4` |
+| `transliteration_model` | string | with `provider` | The model that spells the text in the language's own script, for example `ai4bharat/indicxlit--cpu-fsv2` |
+| `source_language` | string | yes | The language of the Romanized text (`kn`, `hi`, ...). Not `en` |
+| `target_language` | string | no, default `en` | Language code to translate into. Must differ from `source_language` |
+| `items` | list | yes | `[{"id": "...", "text": "..."}]` |
+| `options.glossary` | `off`, `flag`, `replace` | no, default `off` | As in `/v1/translate`; needs `target_language` `en`. The entries are matched against the native-script spelling |
+| `trace.caller_trace_id` | string | no | Your own id for this call |
+
+`provider`, `model` and `transliteration_model` come together, or all three are left out to use the deployment's defaults (the translation and
+the transliteration defaults, which must name the same provider).
+
+```bash
+curl -s $TAAS/v1/transliterate-translate \
+  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: $TENANT" -H "Content-Type: application/json" \
+  -d '{
+    "provider": "bhashini",
+    "model": "bhashini/bodhan/Indic-trans-v4",
+    "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+    "source_language": "kn",
+    "target_language": "en",
+    "items": [{"id": "response-18:1", "text": "nanage shikshaka aagabeku"}]
+  }'
+```
+
+```json
+{
+  "request_id": "req_01MAA4XQ7N2H5B8D0F3J6K9M1P",
+  "provider": "bhashini",
+  "model": "bhashini/bodhan/Indic-trans-v4",
+  "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+  "source_language": "kn",
+  "target_language": "en",
+  "results": [
+    {"id": "response-18:1", "status": "ok", "text": "I want to be a teacher.", "transliterated_text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು", "corrected": false, "glossary": []}
+  ],
+  "usage": {"items": 1, "chars": 25, "failed": 0},
+  "glossary": {"applied": 0, "flagged": 0}
+}
+```
+
+The answer is the translate answer with two differences. It also names the `transliteration_model`, and each result has `transliterated_text`, the
+spelling in the language's own script that `text` was made from. If an item fails, it has an `error` and no `text`, as in
+[`/v1/translate`](#one-item-fails-the-others-do-not).
+
+The `422` messages specific to this endpoint:
+
+- `provider 'google' cannot transliterate and translate in one call (it has no transliteration); use bhashini`
+- `language kn is not supported by transliteration model '...' on bhashini (it must spell English letters in that language's script)`
+- `source_language must be the language of the Romanized text (for example 'kn'), not 'en'`
+
+## POST /v1/detect-language
+
+Guesses the language of each text. For every text you get up to `top_k` guesses, best first, each with a language code, the script and a confidence.
+
+!!! warning "Language detection is not stable"
+    **Do not act on a single guess, and do not read a high confidence as proof.** The detection models disagree with each other, and wrong
+    answers often come with a high confidence. In our own tests on a handful of invented sentences: Hindi in Devanagari was detected correctly by one
+    model and called Bodo (0.92) or Maithili (0.87) by the other two; Romanized Kannada was detected correctly by only one model (1.0) while the
+    others said English (1.0 and 0.91); and a short English sentence was called Konkani, with 0.62. The confidence scales differ between models.
+
+    A low confidence is a reason to check a text; a high confidence is not a reason to skip the check. Prefer the `script` (`Latn` against
+    `Knda` or `Deva`): it is the most dependable part of the answer, and the language inside Latin script is the weakest. Do not rely on one model, and
+    send what matters to a person. The models differ a lot on real answers (numbers on the Providers page); treat every answer as a hint.
+    More in [Providers and models](../providers.md#measured-on-real-answers).
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `provider` | string | with `model` | Provider name, for example `bhashini` |
+| `model` | string | with `provider` | A detection model, for example `bhashini/iiiith/indic-lang-detection-all` |
+| `items` | list | yes | `[{"id": "...", "text": "..."}]` |
+| `top_k` | integer | no, default `1` | The most guesses to return per text, from 1 to 5. It is an upper limit: each model usually gives only one guess per text, so you may get fewer |
+| `trace.caller_trace_id` | string | no | Your own id for this call |
+
+Leave out `provider` and `model` to use the deployment's detection default (`DEFAULT_DETECTION_PROVIDER` and `DEFAULT_DETECTION_MODEL`). Out of the box
+there is none, so name them. There is no `source_language` and no `target_language`: the language is what you are asking for.
+
+```bash
+curl -s $TAAS/v1/detect-language \
+  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: $TENANT" -H "Content-Type: application/json" \
+  -d '{
+    "provider": "bhashini",
+    "model": "bhashini/iiiith/indic-lang-detection-all",
+    "top_k": 1,
+    "items": [
+      {"id": "response-19:1", "text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು"},
+      {"id": "response-19:2", "text": "nanage shikshaka aagabeku"}
+    ]
+  }'
+```
+
+```json
+{
+  "request_id": "req_01MAA4Y0C4E6G8J1L3N5Q7S9V2",
+  "provider": "bhashini",
+  "model": "bhashini/iiiith/indic-lang-detection-all",
+  "results": [
+    {"id": "response-19:1", "status": "ok", "predictions": [{"language": "kn", "script": "Knda", "confidence": 0.9978}]},
+    {"id": "response-19:2", "status": "ok", "predictions": [{"language": "unknown", "script": "Latn", "confidence": 0.86}]}
+  ],
+  "usage": {"items": 2, "chars": 43, "failed": 0}
+}
+```
+
+The values above only show the shape of the answer, they are not a measurement. Romanized text often comes back as `unknown`: the model does not recognise the language. A real answer often holds only one guess per text. Response fields:
+
+| Field | Meaning |
+|---|---|
+| `results[].id` | Your item id |
+| `results[].status` | `ok` or `failed` (there is no `needs_review` here) |
+| `results[].predictions` | The guesses, best first, at most `top_k` (often just one). Absent when `failed` |
+| `predictions[].language` | The language code the provider gave, in lower case (`kn`, `hi`, `en`). Google's `mni-Mtei` is returned as `mni`. Not every code is one that `/v1/translate` accepts |
+| `predictions[].script` | The script as an ISO 15924 code: `Latn` (Latin letters), `Knda` (Kannada), `Deva` (Devanagari) and so on. The provider's value when it gives one, otherwise read from the letters of the text. Absent when the text has no letter of a known script |
+| `predictions[].confidence` | A number from 0 to 1, whatever scale the model used (one model mixes 0 to 1 with 0 to 100, and TaaS converts). The numbers are comparable in range but **not in meaning** between models, and a high one is not proof that the guess is right |
+| `results[].error` | `{"kind": ..., "message": ...}`, only when `failed` |
+| `usage` | `items`, `chars` and `failed`, as elsewhere |
+
+An item fails on its own, and the others are still answered, when the provider returns no usable guess for it:
+
+```json
+{"id": "response-19:3", "status": "failed", "error": {"kind": "service", "message": "provider returned no language for this text"}}
+```
+
+The `422` messages specific to this endpoint: `provider and model are required (no default is configured for detection)`,
+`provider '<name>' does not offer language detection`, `model '<model>' is not allowed for detection on <provider>`, and a `top_k` outside 1 to 5
+(a validation list). The models and how they behave are in [Providers and models](../providers.md#language-detection).
+
 ## GET /v1/providers
 
 Describes this deployment: the enabled providers with the models allowed per task and their language codes, the configured defaults, and the
@@ -402,18 +543,26 @@ curl -s $TAAS/v1/providers -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: $T
         ],
         "transliteration": [
           {"model": "ai4bharat/indicxlit--cpu-fsv2", "languages": ["as", "bn", "brx", "doi", "en", "gom", "gu", "hi", "kn", "ks", "mai", "ml", "mni", "mr", "ne", "or", "pa", "sa", "sat", "sd", "si", "ta", "te", "ur"]}
+        ],
+        "detection": [
+          {"model": "bhashini/indic-lang-detection-all", "languages": null},
+          {"model": "bhashini/iiiith/indic-lang-detection-all", "languages": null},
+          {"model": "bhashini/indic/tld", "languages": null}
         ]
-      }
+      },
+      "transliterate_translate": true
     }
   ],
-  "defaults": {"translation": null, "transliteration": null},
+  "defaults": {"translation": null, "transliteration": null, "detection": null},
   "limits": {"max_items_per_request": 200, "max_text_chars": 5000, "max_request_bytes": 8388608, "enable_compare": false}
 }
 ```
 
 This is a default deployment: no defaults are configured, so `defaults` hold `null`. When the operator sets `DEFAULT_TRANSLATION_PROVIDER` and
 `DEFAULT_TRANSLATION_MODEL`, `defaults.translation` is `{"provider": "bhashini", "model": "bhashini/iiith/nmt-all"}` (or whatever was set). A provider
-that does not list the languages of a model shows `"languages": null`. Providers that are not enabled are not listed.
+that does not list the languages of a model shows `"languages": null`; the detection models always do, because a detector is not tied to a language list. Providers that are not enabled are not listed.
+
+`transliterate_translate` says whether the provider can serve [`/v1/transliterate-translate`](#post-v1transliterate-translate) (it has a model for both steps and can run them in one call). The `detection` task appears only for a provider that offers detection, and `defaults.detection` is set with `DEFAULT_DETECTION_PROVIDER` and `DEFAULT_DETECTION_MODEL`.
 
 ## POST /v1/compare
 

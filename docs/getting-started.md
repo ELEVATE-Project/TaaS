@@ -119,6 +119,9 @@ curl -s $TAAS/v1/transliterate \
 
 The result has the same shape; its `text` is `ನಮಸ್ತೆ`.
 
+Two more calls exist: [`/v1/transliterate-translate`](api/index.md#post-v1transliterate-translate) for Romanized text, and
+[`/v1/detect-language`](api/index.md#post-v1detect-language) to guess a language. Detection is only a guess; read its warning before you use it.
+
 If a call fails, the answer is `{"detail": "..."}` with an HTTP status. The [API guide](api/index.md#errors) lists every one.
 
 ## Try the glossary

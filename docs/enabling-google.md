@@ -6,6 +6,11 @@ mechanism is in place. It has **not been called against the live Google API yet*
 
 What Google can and cannot do here:
 - Translation: yes (Cloud Translation, Advanced edition, v3, model `general/nmt`).
+- Language detection: yes, once Google is enabled (model `language-detection/default`, `POST /v1/detect-language`). The code is tested against a fake
+  client only, like the rest of the adapter, and detection is not stable with any provider: see
+  [Providers and models](providers.md#language-detection). It is in the checks under "Open items" below.
+- Romanized text in one call (`/v1/transliterate-translate`): no. It needs a provider that can transliterate, and Google cannot, so a request that
+  names Google is refused with a 422. Use Bhashini for it.
 - Transliteration: no. Cloud Translation has no call that turns one script into another; the v3 `transliteration_config` only lets
   Romanized input be translated. A request that wants Google translation and transliteration uses Bhashini (IndicXlit) for the
   transliteration: provider and model are chosen separately for the two tasks.
@@ -44,5 +49,7 @@ Remove `google` from `ALLOWED_PROVIDERS` and restart. Requests that name Google 
 
 - Which of the mapped language codes the live API really accepts for every pair (the adapter's list comes from Google's published
   language table, not from calls).
+- That `language-detection/default` is accepted by the live API, what it returns for each language (including Indian languages written in Latin letters), and
+  that `mni-Mtei` really comes back for Manipuri. Google detects one text per call, so a batch of many texts is many calls.
 - Quotas and per-request limits of the project (the adapter sends at most 50 texts and 25,000 characters per request).
 - Cost per million characters, and a monthly budget alert in Google Cloud.

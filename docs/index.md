@@ -4,8 +4,8 @@
 ![ELEVATE - Education Leadership Platform by ShikshaLokam](assets/elevate-logo.png)
 </div>
 
-TaaS is a small HTTP service that translates and transliterates short texts between Indian languages and English. It sends the texts to
-[Bhashini](https://bhashini.gov.in/) and returns one result per text. A Google Cloud Translation adapter is also implemented, but it is switched
+TaaS is a small HTTP service that translates and transliterates short texts between Indian languages and English, translates Romanized text in
+one call, and guesses the language of a text. It sends the texts to [Bhashini](https://bhashini.gov.in/) and returns one result per text. A Google Cloud Translation adapter is also implemented, but it is switched
 off by default.
 
 Programmes that collect free-text answers in many languages (surveys, feedback forms, interviews) need those answers in one language before
@@ -18,6 +18,11 @@ anyone can analyse them. A data-analysis service sends the texts to TaaS and get
 
 - **Translates** from an Indian language to English, or between other supported pairs, with the Bhashini model you choose for each request.
 - **Transliterates**: writes a word in another script without translating it (`namaste` to `ನಮಸ್ತೆ`, or a Kannada place name to Latin letters).
+- **Translates Romanized text in one call.** An Indian language written in Latin letters (`nanage shikshaka aagabeku`) is spelled in its own script
+  (`ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು`) and translated (`I want to be a teacher.`) by one provider call. The answer has both.
+- **Guesses the language of a text.** `POST /v1/detect-language` returns up to five guesses with a script and a confidence.
+  **Caution: detection is not stable.** The models disagree with each other and can be wrong with a high confidence, so do not act on one answer alone. See the
+  [warning in the API guide](api/index.md#post-v1detect-language).
 - **Reports partial results.** A request with 200 texts is answered with 200 results. If one text is too long or is refused by the provider,
   that item is marked `failed` and the other 199 are still returned.
 - **Corrects known mistakes with a glossary.** If a model is known to translate a word wrongly (for example it translates the Kannada word for

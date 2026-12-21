@@ -17,7 +17,7 @@ revealed.
 Tenants, services, grants and tokens are managed by an operator with database access (`scripts/add_service.py`, see the
 [runbook](runbook.md#tenants-calling-services-and-tokens)). There is deliberately no API for it. Only a SHA-256 hash of a token is stored.
 
-## Tasks: translate and transliterate
+## Tasks: translate, transliterate, and the two combined ones
 
 | Task | Endpoint | What it does | Example |
 |---|---|---|---|
@@ -25,6 +25,58 @@ Tenants, services, grants and tokens are managed by an operator with database ac
 | Transliterate | `POST /v1/transliterate` | Renders the sound in another script, keeping the word | `namaste` becomes `ನಮಸ್ತೆ`; `ಮೈಸೂರು` becomes `Mysuru` |
 
 Both take a `source_language` and a `target_language` (default `en`) as language codes such as `kn`, `hi`, `mr`, `en`.
+
+Two more endpoints build on these:
+
+| Endpoint | What it does | Example |
+|---|---|---|
+| `POST /v1/transliterate-translate` | Spells Romanized text in its own script, then translates it, in one provider call | `nanage shikshaka aagabeku` becomes `ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು`, then `I want to be a teacher.` |
+| `POST /v1/detect-language` | Guesses the language of each text | a text becomes `kn`, script `Knda`, confidence `0.9978` |
+
+They are described in [Romanized text in one call](#romanized-text-in-one-call) and [Language detection](#language-detection) below.
+
+## Romanized text in one call
+
+People often type their own language in Latin letters: `nanage shikshaka aagabeku` is Kannada. A translation model does not read that well. It
+reads the language's own script, so the text has to be spelled in `ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು` first. `POST /v1/transliterate-translate` does both steps for you:
+
+1. **Transliterate.** The Latin letters are written in the script of `source_language` (`kn`), with the `transliteration_model`. The source is
+   always the language of the text, never `en`: TaaS asks the provider to go from English letters to that language's script.
+2. **Translate.** The spelled text is translated into `target_language` (English by default) with the `model`.
+
+With Bhashini both steps are **one pipeline call with two tasks**. Bhashini gives several spelling candidates for a word, and the translation
+step reads the **first** one; the first candidate is also what you get back as `transliterated_text`. TaaS sends the batch once, not twice, and the
+second step never leaves Bhashini. If the provider fails for a text, the item is `failed`, exactly as in `/v1/translate`.
+
+It is a separate endpoint on purpose. Only a provider that can do both steps may serve it, so a request that names Google is refused with
+`422`: Google has no transliteration, and doing the two steps on two providers would hide a quality difference from you. `GET /v1/providers`
+shows `transliterate_translate: true` for the providers that qualify.
+
+**Where the glossary is applied.** The glossary entries are written in the language's own script, not in Latin letters. With `options.glossary`
+on, TaaS therefore matches an entry against the **native-script spelling** (`transliterated_text`), then checks the English output as usual.
+The `text` you get back is the English output with the glossary's flag or fix, and `transliterated_text` is left as it was.
+
+## Language detection
+
+`POST /v1/detect-language` asks a provider which language each text is in. It is a different kind of call: nothing is translated, there is no
+`source_language`, and the answer is a list of guesses.
+
+!!! warning "A guess, not a fact"
+    Detection models disagree with each other, and wrong answers can come with a high confidence. Never act on one answer alone: a low confidence
+    is a reason to check, a high one is not proof, the script is the most dependable part, and the language inside Latin script is the weakest. See
+    [Providers and models](providers.md#language-detection) for what we saw and how to use the answer.
+
+TaaS **normalises** what the provider returns, so you get the same shape from every model:
+
+| Part | What TaaS does |
+|---|---|
+| Guesses | At most `top_k` (1 to 5, default 1) per text, **best first**: sorted by confidence, and equal scores keep the provider's order. `top_k` is an upper limit: the models usually give one guess per text, so you often get one |
+| Language code | The provider's own code, in lower case. Google's `mni-Mtei` is returned as `mni`. A code is not checked against the translation tables: a detector may name a language no translation model speaks |
+| Confidence | A number from 0 to 1. A score a hair above 1 (such as 1.00005) is clamped to 1.0. The model `bhashini/indic/tld` mixes scales (0.9997 for one text, a literal 100.0 for another), so for that model a number above 1 is read as a percentage and divided by 100; for the other models a number clearly above 1 drops the guess, as does a score that is not a number. The scales are comparable in range, not in meaning, and a high score is not proof: see the warning above |
+| Script | An ISO 15924 code such as `Latn` or `Knda`. The provider's value when it gives one; otherwise TaaS reads it from the letters of the text with a local table (no provider call). `script` is left out when the text has no letter of a known script |
+
+A guess without a usable code or score is dropped. If nothing is left for a text, that item is `failed` with `kind: "service"` and the message
+`provider returned no language for this text`, and the other items are still answered. The glossary does not apply to detection.
 
 ## Providers and models are chosen per request
 
@@ -35,7 +87,7 @@ request names both:
 {"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "source_language": "kn", "items": [...]}
 ```
 
-`provider` and `model` come together or not at all. If you leave both out, the deployment's default for that task is used; if the operator
+`provider` and `model` come together or not at all (`/v1/transliterate-translate` also needs `transliteration_model`). If you leave them out, the deployment's default for that task is used; if the operator
 has not configured a default, the request is refused with `422`. A deployment only accepts the providers and models its operator has allowed,
 and each model supports only some languages and pairs. `GET /v1/providers` lists what is on offer. See [Providers and models](providers.md).
 

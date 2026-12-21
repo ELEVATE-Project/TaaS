@@ -135,6 +135,30 @@ from cron or a scheduled job, for example `docker compose run --rm app translati
 - Look at the summary lines (`provider`, `error_kind`, `failed_items`) to see how widespread it is:
   `jq -c 'select(.event == "request" and .error_kind != null)'`.
 
+## Language detection and Romanized text: failure modes
+
+Detection is not stable (see [Providers and models](providers.md#language-detection)); a wrong guess is not a failure of the service. These are the
+failures the service itself reports.
+
+- **A detection item is `failed` with `kind: "service"` and the message `provider returned no language for this text`.** The provider answered, but
+  no guess had a usable language code and score, so nothing was left for that text. The other items are fine. Retry later; if it repeats for
+  the same text, try another detection model.
+- **Many detection items of Romanized text fail with `service` after a slow call, on `bhashini/indic-lang-detection-all`.** That model answers some
+  Latin-letter texts with an HTTP 500 (21 of 60 in our measurement). TaaS retries the call, then each text on its own, so the request is slow, and the items
+  come back `failed`. Use `bhashini/iiiith/indic-lang-detection-all` for such texts, or skip detection when you already know the language.
+- **A detection result has the language `unknown`.** That is the model's own answer, not a failure: it did not recognise the language (common for
+  Romanized text on the IIIT-H model). Treat it as "check this".
+- **A detection model reports a confidence that looks wrong.** `bhashini/indic/tld` mixes two scales (for example 0.9997 for one text and a
+  literal 100.0 for another). TaaS reads a number above 1 from that model as a percentage and divides it by 100. A number clearly above 1 from
+  any other model is dropped, and with it the guess. If you see many "no language" items after a provider change, check that the provider's score
+  scale did not change.
+- **`422 provider '<name>' cannot transliterate and translate in one call`.** The caller named a provider without transliteration (Google) for
+  `/v1/transliterate-translate`. Not an outage: the caller must use Bhashini. `GET /v1/providers` shows `transliterate_translate` per provider.
+- **`422 provider and model are required (no default is configured for detection)`.** `DEFAULT_DETECTION_PROVIDER` and `DEFAULT_DETECTION_MODEL`
+  are empty, which is the default. Set both, or have callers name them.
+- **`422` for a detection or transliteration model that is not allowed.** The model is not in `BHASHINI_DETECTION_MODELS` (or the other lists of
+  [Configuration](configuration.md)).
+
 ## Rate limit and request size
 
 `RATE_LIMIT_PER_MINUTE` (0 = everything below is off) works in two places:
