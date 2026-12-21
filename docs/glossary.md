@@ -85,8 +85,9 @@ rows that predate the rule. Cells that start with `=`, `+`, `-` or `@` are text 
 
 ## How entries act on a translation
 
-Only for `translate`, only for entries of the calling tenant whose `language` is the request's source language and whose status is
-`ready`, `sent` or `accepted`. Per item, entries are applied longest native term first; entries with the same native
+Only for `translate` and `transliterate-translate` (with `options.glossary` set and `target_language` `en`), only for entries of the calling tenant whose `language` is the request's source language and whose status is
+`ready`, `sent` or `accepted`. On `transliterate-translate` the entries are matched against the native-script spelling that the translation was made
+from (the `transliterated_text` of the result), not against the Latin letters you sent. Per item, entries are applied longest native term first; entries with the same native
 term all look at the same source, in English-term order.
 
 1. The entry applies when the source contains its native term (Unicode NFC, U+200C and U+200D ignored) starting at a word boundary; it may

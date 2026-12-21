@@ -263,10 +263,11 @@ Response fields:
 One text of 5,001 characters in a batch of two. The request is still `200`:
 
 ```bash
+LONG=$(python3 -c 'print("a" * 5001)')      # a text of 5,001 characters, one more than the default MAX_TEXT_CHARS
 curl -s $TAAS/v1/translate \
   -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: $TENANT" -H "Content-Type: application/json" \
-  -d '{"provider": "bhashini", "model": "bhashini/iiith/nmt-all", "source_language": "hi",
-       "items": [{"id": "h1", "text": "मुझे पढ़ना पसंद है"}, {"id": "h2", "text": "<a text of 5001 characters>"}]}'
+  -d "{\"provider\": \"bhashini\", \"model\": \"bhashini/iiith/nmt-all\", \"source_language\": \"hi\",
+       \"items\": [{\"id\": \"h1\", \"text\": \"मुझे पढ़ना पसंद है\"}, {\"id\": \"h2\", \"text\": \"$LONG\"}]}"
 ```
 
 ```json

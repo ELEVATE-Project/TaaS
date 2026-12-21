@@ -30,7 +30,8 @@ anyone can analyse them. A data-analysis service sends the texts to TaaS and get
   corrections in the Bhashini glossary template so the Bhashini team can fix the model itself.
 - **Separates callers.** Each calling service has its own token and can act only for the tenants (programmes) it has been granted. Glossaries
   and request records belong to a tenant.
-- **Makes every call traceable.** Each response has a request id; one summary log line and one metadata record are written per call, and you
+- **Makes every call traceable.** Each response has a request id; each call writes one summary log line, and, for an authenticated call while
+  `REQUEST_LOG_DB` is on (the default), one metadata record. Calls such as `/health`, and every call when `REQUEST_LOG_DB=false`, leave no record. You
   can attach your own trace id.
 - **Does not keep your texts.** Request and response texts are never written to the database or to the logs.
 

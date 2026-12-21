@@ -883,3 +883,16 @@ async def test_transliterate_translate_items_finished_before_the_deadline_keep_t
     outcomes = await roman(Slow(batch_size=1), make_items("fast", "slow"), REQUEST_TIMEOUT_SECONDS=0.2)
     assert [o.status for o in outcomes] == ["ok", "failed"]
     assert outcomes[1].error.message == "request timeout" and outcomes[0].transliterated_text == "NATIVE:fast"
+
+
+async def test_detection_drops_a_guess_with_a_lone_surrogate_and_keeps_the_others():
+    provider = FakeFullProvider(detect_handler=guesses_for(Prediction("\ud800", "Knda", 0.9), Prediction("kn", "\ud800", 0.8),
+                                                           Prediction("hi", "Deva", 0.5)))
+    (outcome,) = await detect(provider, make_items("a"), top_k=3)
+    assert outcome.status == "ok" and outcome.predictions == (Prediction("hi", "Deva", 0.5),)
+
+
+async def test_detection_with_only_unencodable_guesses_fails_that_item():
+    provider = FakeFullProvider(detect_handler=guesses_for(Prediction("\ud800", None, 0.9)))
+    (outcome,) = await detect(provider, make_items("a"))
+    assert outcome.status == "failed" and outcome.error is not None and outcome.error.kind == ERROR_SERVICE

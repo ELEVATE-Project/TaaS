@@ -157,8 +157,9 @@ OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
         "the default provider and model per task, and the active limits."),
     ("get", "/v1/glossary/entries"): (
         "Glossary", "List glossary entries",
-        "Lists the calling tenant's entries, newest first, with paging (`limit`, `offset`) and the filters `status`, `language` and `q` (a "
-        "search in the English and the native term)."),
+        "Lists the calling tenant's entries in a fixed order (English term without regard to case, then language, native term "
+        "and id), with paging (`limit`, `offset`) and the filters `status`, `language` and `q` (a search in the English and the "
+        "native term)."),
     ("post", "/v1/glossary/entries"): (
         "Glossary", "Create a glossary entry",
         "Adds an entry in the status `draft`: an English term, its equivalent in one language, and optionally the English words that are "
@@ -181,7 +182,9 @@ OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("post", "/v1/glossary/export/confirm"): (
         "Glossary", "Mark an export as sent",
         "Moves the `ready` entries of the given export to `sent`. Only the latest export of an entry can be confirmed: an entry changed "
-        "or exported again since gets a new export id. Confirming twice confirms nothing the second time."),
+        "since, or a later export with different content or a different filter, replaces its export id. Exporting unchanged entries "
+        "again with the same filter gives the same id, so that download can still be confirmed. Confirming twice confirms nothing "
+        "the second time."),
     ("get", "/v1/requests/{request_id}"): ("Requests", "What happened to one call", ""),
     ("get", "/health"): ("Operations", "Liveness: the process is up", ""),
     ("get", "/ready"): ("Operations", "Readiness: the database is reachable and migrated, and a provider is configured", ""),

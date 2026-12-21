@@ -352,3 +352,12 @@ def test_a_failing_configuration_never_prints_the_token(overrides):
 
 def test_the_token_is_not_in_the_repr_of_valid_settings():
     assert "secret-token-value" not in repr(build(BHASHINI_TOKEN="secret-token-value"))
+
+
+@pytest.mark.parametrize("task", ["TRANSLATION", "TRANSLITERATION", "DETECTION"])
+def test_a_default_that_is_refused_does_not_echo_its_value(task):
+    """The message names the variable and the reason; the supplied provider or model never appears in it."""
+    message = refused(**{f"DEFAULT_{task}_PROVIDER": "bhashini", f"DEFAULT_{task}_MODEL": "secret-looking-model-name"})
+    assert f"DEFAULT_{task}_MODEL" in message and "secret-looking-model-name" not in message
+    message = refused(**{f"DEFAULT_{task}_PROVIDER": "not-enabled-provider-name", f"DEFAULT_{task}_MODEL": "m"})
+    assert f"DEFAULT_{task}_PROVIDER" in message and "not-enabled-provider-name" not in message

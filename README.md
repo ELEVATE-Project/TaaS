@@ -44,9 +44,11 @@ docker compose up --build
 ```
 
 This builds the image from source and starts Postgres, creates the tables and starts the service on <http://localhost:8000>. In a second terminal,
-create a tenant and a calling service (the token is printed once):
+create a tenant and a calling service (the token is printed once). Compose stops without `BHASHINI_TOKEN`, even for these admin commands, so
+export it again in this terminal (or put it in a `.env` file next to `docker-compose.yml`):
 
 ```bash
+export BHASHINI_TOKEN=<your-bhashini-token>
 docker compose --profile tools run --rm admin create-tenant --id demo --name "Demo programme"
 docker compose --profile tools run --rm admin create-service --name survey-analysis --tenant demo
 ```

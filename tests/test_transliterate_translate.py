@@ -277,21 +277,22 @@ async def test_too_many_items_is_a_422_and_the_limit_is_inclusive(make_api):
     ({"source_language": "not a code"}, "language code"),
     ({"target_language": ""}, "language code"),
     ({"items": [{"id": "a", "text": ROMAN_KN}, {"id": "a", "text": ROMAN_HI}]}, "unique"),
-    ({"items": [{"id": "a", "text": ""}]}, ""),
-    ({"items": [{"id": "a", "text": "   "}]}, ""),
-    ({"items": [{"id": "", "text": ROMAN_KN}]}, ""),
-    ({"items": []}, ""),
-    ({"surprise": 1}, ""),
-    ({"options": {"glossary": "maybe"}}, ""),
-    ({"options": {"surprise": True}}, ""),
-    ({"transliteration_model": ""}, ""),
-    ({"transliteration_model": "bad name!"}, ""),
-    ({"trace": {"caller_trace_id": "bad\x01id"}}, ""),
+    ({"items": [{"id": "a", "text": ""}]}, "text must not be empty"),
+    ({"items": [{"id": "a", "text": "   "}]}, "text must not be empty"),
+    ({"items": [{"id": "", "text": ROMAN_KN}]}, "at least 1 character"),
+    ({"items": []}, "at least 1 item"),
+    ({"surprise": 1}, "Extra inputs are not permitted"),
+    ({"options": {"glossary": "maybe"}}, "'off', 'flag' or 'replace'"),
+    ({"options": {"surprise": True}}, "Extra inputs are not permitted"),
+    ({"transliteration_model": ""}, "at least 1 character"),
+    ({"transliteration_model": "bad name!"}, "not allowed for transliteration"),
+    ({"trace": {"caller_trace_id": "bad\x01id"}}, "printable ASCII"),
 ])
 async def test_the_schema_rejects_bad_bodies_before_any_call(make_api, body, reason):
     api = make_api()
     response = await api.roman(**body)
     assert response.status_code == 422
+    assert len(reason) > 0                       # an empty reason would make the next line pass for every answer
     assert reason in json.dumps(response.json())
     assert api.provider.two_step_calls == []
 

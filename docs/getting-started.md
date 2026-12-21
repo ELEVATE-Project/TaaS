@@ -208,8 +208,11 @@ must be reachable from inside the container, so `localhost` (the default of `.en
 
 ```bash
 docker run --rm -e DATABASE_URL=<your-database-url> taas alembic upgrade head
-docker run -d -p 8000:8000 --env-file .env taas
+docker run -d -p 8000:8000 --env-file .env -e DATABASE_URL=<your-database-url> taas
 ```
+
+Pass the same `DATABASE_URL` to both commands: the second one reads `.env`, whose `DATABASE_URL` points at `localhost`, which inside the
+container is the container itself. (A `-e` on the command line wins over the file.) Or change `DATABASE_URL` in `.env` first.
 
 ## Next
 

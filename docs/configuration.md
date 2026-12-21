@@ -2,7 +2,8 @@
 
 TaaS is configured only through environment variables. Set them in the process environment, or in a `.env` file in the working directory
 (a variable in the environment wins over the file). The service reads them once at startup and checks them as a whole: a wrong value stops it
-with a message that names the variable, and never prints the value.
+with a message that names the variable. Secret values and texts are never printed; a few messages for plain numbers (for example the two
+pool sizes) do show them.
 
 The file [`.env.example`](https://github.com/ELEVATE-Project/TaaS/blob/main/.env.example) lists every variable with its default and a one-line
 description. Copy it to `.env` and change what you need.
@@ -16,6 +17,20 @@ Conventions:
 
 With Docker Compose, put the variables in your shell or in a `.env` file next to `docker-compose.yml`. The compose file passes every setting to the
 service with its default, so you only set what you want to change.
+
+**One exception: `DATABASE_URL`.** Compose ignores a `DATABASE_URL` in your shell or `.env`. It builds the URL from `POSTGRES_USER`, `POSTGRES_PASSWORD`
+and `POSTGRES_DB` for the bundled `db` container and gives that URL to both the `app` and the `migrate` services. To use an external database
+instead, put the URL in a `docker-compose.override.yml` for **both** services, or the migration will run against the bundled database:
+
+```yaml
+services:
+  app:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://taas:<password>@db.example.internal:5432/taas
+  migrate:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://taas:<password>@db.example.internal:5432/taas
+```
 
 ## What you will most likely change
 

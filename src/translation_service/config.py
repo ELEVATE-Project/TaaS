@@ -222,9 +222,9 @@ class Settings(BaseSettings):
             if len(provider) == 0:
                 continue
             if provider not in providers:
-                raise ValueError(f"DEFAULT_{task}_PROVIDER {provider!r} is not in ALLOWED_PROVIDERS")
+                raise ValueError(f"DEFAULT_{task}_PROVIDER is not in ALLOWED_PROVIDERS")
             if model not in self.models_for(provider, task.lower()):
-                raise ValueError(f"DEFAULT_{task}_MODEL {model!r} is not an allowed {task.lower()} model of {provider}")
+                raise ValueError(f"DEFAULT_{task}_MODEL is not an allowed {task.lower()} model of DEFAULT_{task}_PROVIDER")
         return self
 
     # ------------------------------------------------------------------ helpers

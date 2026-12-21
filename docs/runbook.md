@@ -144,8 +144,10 @@ failures the service itself reports.
   no guess had a usable language code and score, so nothing was left for that text. The other items are fine. Retry later; if it repeats for
   the same text, try another detection model.
 - **Many detection items of Romanized text fail with `service` after a slow call, on `bhashini/indic-lang-detection-all`.** That model answers some
-  Latin-letter texts with an HTTP 500 (21 of 60 in our measurement). TaaS retries the call, then each text on its own, so the request is slow, and the items
-  come back `failed`. Use `bhashini/iiiith/indic-lang-detection-all` for such texts, or skip detection when you already know the language.
+  Latin-letter texts with an HTTP 500 (21 of 60 when we sent them one by one in our measurement). TaaS retries the whole call (with a wait between tries, so it
+  is slow) and, when it still fails, every text of that call, up to `BHASHINI_MAX_BATCH_SIZE`, comes back `failed` with kind `service`: only a rejection as a bad request is
+  retried text by text. One bad text can therefore fail its neighbours in the same call. When every item of the request fails this way, the call itself is
+  answered `502`, not a list of failed items. Use `bhashini/iiiith/indic-lang-detection-all` for such texts, or skip detection when you already know the language.
 - **A detection result has the language `unknown`.** That is the model's own answer, not a failure: it did not recognise the language (common for
   Romanized text on the IIIT-H model). Treat it as "check this".
 - **A detection model reports a confidence that looks wrong.** `bhashini/indic/tld` mixes two scales (for example 0.9997 for one text and a

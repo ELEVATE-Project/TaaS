@@ -120,3 +120,13 @@ def test_every_pip_cache_in_ci_names_its_dependency_files():
     for index in caches:
         assert lines[index + 1].strip() == "cache-dependency-path: |"
         assert (lines[index + 2].strip(), lines[index + 3].strip()) == ("pyproject.toml", "constraints.txt")
+
+
+@pytest.mark.parametrize("name", ["BHASHINI_DETECTION_MODELS", "GOOGLE_DETECTION_MODELS"])
+def test_compose_passes_an_explicitly_empty_detection_list_through(name):
+    """`${NAME-default}` (no colon) applies the default only when the variable is unset, so an operator who sets it to nothing really
+    switches detection off; `${NAME:-default}` would put the built-in models back."""
+    text = COMPOSE.read_text(encoding="utf-8")
+    line = re.search(rf"^\s+{name}: (.*)$", text, flags=re.MULTILINE)
+    assert line is not None
+    assert line.group(1).startswith("${" + name + "-"), line.group(1)

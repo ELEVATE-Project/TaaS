@@ -194,8 +194,9 @@ accept a detected language of Romanized text without a person or another source.
 1. **Treat low confidence as a reason to check.** A low confidence is a good sign that the guess is wrong. A high confidence is **not** a sign that
    it is right: the wrong answers above came with 0.87 to 1.0. Do not use a high-confidence threshold as a guarantee.
 2. **Trust the script most.** `Latn` against `Knda` or `Deva` is the most dependable part of the answer, especially when it is read from the letters of
-   the text, which is what TaaS does when the provider gives no script. It tells you that a text is Romanized and should go to
-   `/v1/transliterate-translate`, not to `/v1/translate`. The weakest part is the **language inside Latin script**: Romanized Kannada, Hindi and
+   the text, which is what TaaS does when the provider gives no script. It tells you that a text is in Latin letters, which is not yet
+   enough to choose `/v1/transliterate-translate`: English also uses `Latn`, and that endpoint refuses `en` as the source. Use it only when you know,
+   from somewhere other than the script (the form's language, for example), that the text is Romanized Kannada, Hindi or another Indian language. The weakest part is the **language inside Latin script**: Romanized Kannada, Hindi and
    English were mixed up by two of the three models.
 3. **Do not rely on one model.** Run a second one on the texts that matter, and compare. A disagreement is a signal for a person to look.
 4. **Send what matters, and what is uncertain, to a person.** Detection is good for sorting the easy texts, not for deciding the hard ones.
@@ -236,10 +237,13 @@ Texts sent to Google leave India's public-sector stack. Leave `google` out of `A
 
 ## Retries, batching and concurrency
 
-- Texts go to a provider in batches (`BHASHINI_MAX_BATCH_SIZE`, default 10, texts per call). Batches run in parallel, at most `MAX_CONCURRENT_PROVIDER_CALLS` (default 8) calls to a provider at a time per process.
-- A call that fails with a server error, a timeout (`BHASHINI_TIMEOUT_SECONDS`), a `408` or `429` from the provider, or a network error is retried up to
-  `BHASHINI_MAX_RETRIES` times (default 3), waiting `PROVIDER_RETRY_BACKOFF_SECONDS` (default 1 second) before the first retry and twice as long before each
-  next one. Other errors are not retried.
+- Texts go to a provider in batches, which run in parallel, at most `MAX_CONCURRENT_PROVIDER_CALLS` (default 8) calls to a provider at a time per process.
+  The batch size is `BHASHINI_MAX_BATCH_SIZE` for Bhashini (default 10 texts per call) and `GOOGLE_MAX_BATCH_SIZE` for Google translation (default 50).
+  Google detection sends one text per call whatever the setting.
+- A call that fails with a server error, a timeout, a `408` or `429` from the provider, or a network error is retried up to the provider's retry setting
+  (`BHASHINI_MAX_RETRIES` or `GOOGLE_MAX_RETRIES`, default 3), waiting `PROVIDER_RETRY_BACKOFF_SECONDS` (default 1 second, used for both) before the first
+  retry and twice as long before each next one. The timeout of one call is `BHASHINI_TIMEOUT_SECONDS` or `GOOGLE_TIMEOUT_SECONDS` (default 60). Other
+  errors are not retried.
 - A batch that the provider rejects as a bad request is sent again text by text, so one bad text does not fail its neighbours.
 - A provider failure that affects every item gives `502` (or `503` for an exhausted quota); otherwise failures are reported per item. See
   [Partial results](how-it-works.md#partial-results).

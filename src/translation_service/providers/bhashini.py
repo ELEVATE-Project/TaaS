@@ -319,21 +319,35 @@ def _first_text(item: Any) -> str:
     return target
 
 
+def _text_or_empty(item: Any) -> str:
+    """The text of one step of one item, or '' when the provider has no text for this item (no target, or an empty candidate list).
+    The core turns an empty text into a failed item, so one missing candidate costs that item only, not the whole batch. An item that is
+    not an object, or whose target is not text, still means the answer cannot be trusted and fails the batch."""
+    if isinstance(item, dict) and (item.get("target") is None or item.get("target") == []):
+        return ""
+    return _first_text(item)
+
+
 def _two_step_outputs(payload: bytes, expected: int) -> list[TwoStepText]:
     steps = _pipeline_response(payload)
     if len(steps) != 2:
         raise ProviderError("unexpected response shape")
-    spelled = [_first_text(item) for item in _step_output(steps, 0, expected)]
-    translated = [_first_text(item) for item in _step_output(steps, 1, expected)]
+    spelled = [_text_or_empty(item) for item in _step_output(steps, 0, expected)]
+    translated = [_text_or_empty(item) for item in _step_output(steps, 1, expected)]
     return [TwoStepText(transliterated=a, translated=b) for a, b in zip(spelled, translated, strict=True)]
 
 
 def _confidence(value: Any, model: str) -> float | None:
     """A score as a number between 0 and 1, or None when it is not a usable number. A score a hair above 1 is a rounding artefact
     and counts as 1.0; a larger one is a percentage only for a model that mixes the two scales, and is dropped for the others."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    score = float(value)
+    try:
+        score = float(value)                        # a JSON integer such as 10**400 does not fit a float
+    except OverflowError:
+        return None
+    if not math.isfinite(score):
+        return None
     if score > 1.0 + SCORE_ROUNDING_TOLERANCE:
         if model not in _MIXED_SCALE_DETECTION_MODELS or score > 100.0:
             return None
@@ -341,6 +355,14 @@ def _confidence(value: Any, model: str) -> float | None:
     if score < 0.0:
         return None
     return round(min(score, 1.0), 4)
+
+
+def _encodable(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _detections(payload: bytes, expected: int, model: str, top_k: int, texts: Sequence[str]) -> list[list[Prediction]]:
@@ -359,10 +381,12 @@ def _detections(payload: bytes, expected: int, model: str, top_k: int, texts: Se
             if not isinstance(code, str) or not 0 < len(code.strip()) <= MAX_LANGUAGE_CODE_CHARS or score is None:
                 continue
             script = guess.get("scriptCode")
-            found.append(Prediction(
-                language=code.strip().lower(),
-                script=script.strip() if isinstance(script, str) and len(script.strip()) > 0 else detect_script(text),
-                confidence=score))
+            script = script.strip() if isinstance(script, str) and len(script.strip()) > 0 else None
+            # a lone surrogate passes json parsing but cannot be written as UTF-8: such a guess is dropped, like an unusable score
+            if not _encodable(code) or (script is not None and not _encodable(script)):
+                continue
+            found.append(Prediction(language=code.strip().lower(), script=script if script is not None else detect_script(text),
+                                    confidence=score))
         found.sort(key=lambda prediction: prediction.confidence, reverse=True)      # a stable sort: equal scores keep Bhashini's order
         results.append(found[:top_k])
     return results

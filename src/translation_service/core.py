@@ -184,9 +184,19 @@ def _from_two_step(item: Item, output: TwoStepText) -> ItemOutcome:
     return ItemOutcome(id=item.id, status="ok", text=translated.text, transliterated_text=spelled.text)
 
 
+def _encodable(value: str) -> bool:
+    """False for a lone surrogate: it would make the serialization of the whole response fail."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _from_predictions(item: Item, guesses: list[Prediction], top_k: int) -> ItemOutcome:
     """The guesses sorted best first and cut to top_k (the provider already did, but the contract is checked here)."""
-    usable = [guess for guess in guesses if len(guess.language.strip()) > 0 and 0.0 <= guess.confidence <= 1.0]
+    usable = [guess for guess in guesses if len(guess.language.strip()) > 0 and 0.0 <= guess.confidence <= 1.0
+              and _encodable(guess.language) and (guess.script is None or _encodable(guess.script))]
     if len(usable) == 0:
         return _failed(item, ERROR_SERVICE, NO_PREDICTION_MESSAGE)
     usable.sort(key=lambda guess: guess.confidence, reverse=True)

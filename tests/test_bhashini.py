@@ -747,8 +747,6 @@ async def test_each_step_is_checked_against_the_language_table_of_its_own_model(
     {"pipelineResponse": [{"output": "x"}, {"output": [{"target": "e"}]}]},
     {"pipelineResponse": [{"output": [{"target": "n"}]}, {}]},
     {"pipelineResponse": [{"output": [{"target": "n"}]}, {"output": [{"target": 5}]}]},
-    {"pipelineResponse": [{"output": [{"target": "n"}]}, {"output": [{"source": "x"}]}]},
-    {"pipelineResponse": [{"output": [{"target": []}]}, {"output": [{"target": "e"}]}]},           # an empty candidate list
     {"pipelineResponse": [{"output": [{"target": "n"}]}, {"output": ["e"]}]},
 ])
 async def test_transliterate_translate_with_a_wrong_response_shape_is_a_service_error_without_a_retry(payload):
@@ -802,3 +800,40 @@ async def test_the_translate_retry_log_is_unchanged(caplog):
     with caplog.at_level(logging.WARNING, logger="translation_service.providers.bhashini"):
         await provider(script, BHASHINI_MAX_RETRIES=1).translate(["a"], "kn", "en", TRANSLATION_MODEL)
     assert "bhashini translation: HTTP 503, retry 1 of 1" in caplog.text
+
+
+# ============================================================================================ review findings (PR 2)
+@pytest.mark.parametrize("score", [10**400, -(10**400)])
+async def test_detect_drops_a_guess_whose_score_is_an_integer_too_big_for_a_float(score):
+    """float(10**400) raises OverflowError: that guess is dropped and the usable one survives, the batch does not fail."""
+    p, _ = detecting([{"langCode": "kn", "langScore": score}, guess("hi", 0.4, "Deva")])
+    (found,) = await p.detect(["a"], DETECT, 5)
+    assert [g.language for g in found] == ["hi"]
+
+
+@pytest.mark.parametrize("field", ["langCode", "scriptCode"])
+async def test_detect_drops_a_guess_with_a_lone_surrogate_in_the_code_or_the_script(field):
+    bad = {"langCode": "kn", "langScore": 0.9, "scriptCode": "Knda"}
+    bad[field] = "\ud800"
+    p, _ = detecting([bad, guess("hi", 0.4, "Deva")], [bad])
+    first, second = await p.detect(["a", "b"], DETECT, 5)
+    assert [g.language for g in first] == ["hi"] and second == []
+    for found in (first, second):
+        for item in found:
+            item.language.encode("utf-8")
+            if item.script is not None:
+                item.script.encode("utf-8")
+
+
+@pytest.mark.parametrize("empty", [[], None])
+async def test_transliterate_translate_one_item_without_a_candidate_fails_alone(empty):
+    """An empty candidate list (or no target) for one item gives an empty text for that item only; its neighbours keep their results."""
+    body = two_step_body(["N0", empty, "N2"], ["E0", "E1", "E2"])
+    out, _ = await roman(["a", "b", "c"], script=Script([(200, body)]))
+    assert [(o.transliterated, o.translated) for o in out] == [("N0", "E0"), ("", "E1"), ("N2", "E2")]
+
+
+async def test_transliterate_translate_a_target_that_is_not_text_still_fails_the_batch():
+    body = two_step_body(["N0", 5], ["E0", "E1"])
+    with pytest.raises(ProviderError):
+        await roman(["a", "b"], script=Script([(200, body)]))
