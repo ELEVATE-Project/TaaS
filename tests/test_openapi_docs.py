@@ -9,7 +9,14 @@ from translation_service.api.compare import CompareRequest
 from translation_service.api.glossary import ConfirmRequest, EntryCreate, EntryUpdate
 from translation_service.main import create_app
 from translation_service.openapi import OPERATIONS, SCHEMA_EXAMPLES, TAGS
-from translation_service.schemas import TranslateRequest, TransliterateRequest
+from translation_service.schemas import (
+    DetectLanguageRequest,
+    DetectLanguageResponse,
+    TranslateRequest,
+    TransliterateRequest,
+    TransliterateTranslateRequest,
+    TransliterateTranslateResponse,
+)
 
 
 @pytest.fixture(scope="module")
@@ -48,9 +55,55 @@ def test_every_example_fits_the_schema_it_is_attached_to(document):
 
 @pytest.mark.parametrize("model, name", [
     (TranslateRequest, "TranslateRequest"), (TransliterateRequest, "TransliterateRequest"), (CompareRequest, "CompareRequest"),
-    (EntryCreate, "EntryCreate"), (EntryUpdate, "EntryUpdate"), (ConfirmRequest, "ConfirmRequest")])
+    (EntryCreate, "EntryCreate"), (EntryUpdate, "EntryUpdate"), (ConfirmRequest, "ConfirmRequest"),
+    (TransliterateTranslateRequest, "TransliterateTranslateRequest"), (DetectLanguageRequest, "DetectLanguageRequest")])
 def test_every_request_example_is_accepted_by_the_real_model(model, name):
     model.model_validate(SCHEMA_EXAMPLES[name])
+
+
+@pytest.mark.parametrize("model, name", [
+    (TransliterateTranslateResponse, "TransliterateTranslateResponse"), (DetectLanguageResponse, "DetectLanguageResponse")])
+def test_every_response_example_is_accepted_by_the_real_model_and_round_trips(model, name):
+    parsed = model.model_validate(SCHEMA_EXAMPLES[name])
+    assert parsed.model_dump(mode="json", exclude_none=True, by_alias=True) == SCHEMA_EXAMPLES[name]
+
+
+@pytest.mark.parametrize("method, path, request_schema, response_schema, tag", [
+    ("post", "/v1/transliterate-translate", "TransliterateTranslateRequest", "TransliterateTranslateResponse", "Translate"),
+    ("post", "/v1/detect-language", "DetectLanguageRequest", "DetectLanguageResponse", "Detect language"),
+])
+def test_the_new_operations_are_documented_with_their_models_examples_and_provider_errors(document, method, path, request_schema,
+                                                                                         response_schema, tag):
+    operation = document["paths"][path][method]
+    assert operation["tags"] == [tag]
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == {"$ref": f"#/components/schemas/{request_schema}"}
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {"$ref": f"#/components/schemas/{response_schema}"}
+    for status in ("422", "502", "503"):
+        assert status in operation["responses"], f"{path} does not document {status}"
+    assert request_schema in SCHEMA_EXAMPLES and response_schema in SCHEMA_EXAMPLES
+    assert document["components"]["schemas"][request_schema]["example"] == SCHEMA_EXAMPLES[request_schema]
+
+
+def test_the_detection_documentation_says_up_front_that_the_answer_is_a_guess(document):
+    description = document["paths"]["/v1/detect-language"]["post"]["description"]
+    assert "Treat the answer as a guess" in description
+    tag = next(tag for tag in document["tags"] if tag["name"] == "Detect language")
+    assert "not reliable" in tag["description"]
+
+
+def test_the_transliterate_translate_documentation_names_the_provider_limit_and_the_two_texts(document):
+    description = document["paths"]["/v1/transliterate-translate"]["post"]["description"]
+    for needle in ("transliterated_text", "Google", "422", "native-script"):
+        assert needle in description
+
+
+def test_the_provider_listing_documents_detection_and_the_combined_call_flag(document):
+    schemas = document["components"]["schemas"]
+    assert "transliterate_translate" in schemas["ProviderInfo"]["properties"]
+    assert "detection" in schemas["Defaults"]["properties"]
+    assert schemas["DetectLanguageRequest"]["properties"]["top_k"]["minimum"] == 1
+    assert schemas["DetectLanguageRequest"]["properties"]["top_k"]["maximum"] == 5
+    assert schemas["DetectLanguageRequest"]["properties"]["top_k"]["default"] == 1
 
 
 def test_the_validation_error_schema_does_not_promise_input_or_ctx(document):

@@ -8,9 +8,10 @@ import structlog
 
 from tests.conftest import make_settings
 from tests.helpers_core import FakeProvider, echo, make_items
-from translation_service.core import ItemOutcome, _gather_all, execute_task
+from tests.helpers_detect import FakeFullProvider, kannada_guess, two_steps
+from translation_service.core import ItemOutcome, _gather_all, execute_detection, execute_task, execute_transliterate_translate
 from translation_service.errors import ERROR_AUTH, ERROR_BAD_REQUEST, ERROR_QUOTA, ERROR_SERVICE, ProviderError
-from translation_service.providers.base import Task
+from translation_service.providers.base import Prediction, Task, TwoStepText
 
 
 async def run(provider: FakeProvider, items, task: Task = Task.TRANSLATE, limiter: asyncio.Semaphore | None = None,
@@ -559,3 +560,326 @@ async def test_an_unexpected_exception_is_logged_once_per_call_with_the_class_na
     unexpected = [entry for entry in logs if entry["event"] == "provider_call_unexpected_error"]
     assert len(unexpected) == 1
     assert unexpected[0]["error_class"] == "RuntimeError" and "secret" not in repr(logs)
+
+
+# ================================================================================================================== detection
+async def detect(provider, items, *, top_k: int = 1, limiter: asyncio.Semaphore | None = None, **settings) -> list[ItemOutcome]:
+    if "REQUEST_TIMEOUT_SECONDS" in settings:
+        settings.setdefault("BHASHINI_TIMEOUT_SECONDS", settings["REQUEST_TIMEOUT_SECONDS"])
+        settings.setdefault("GOOGLE_TIMEOUT_SECONDS", settings["REQUEST_TIMEOUT_SECONDS"])
+    configured = make_settings(**settings)
+    limiter = limiter if limiter is not None else asyncio.Semaphore(configured.MAX_CONCURRENT_PROVIDER_CALLS)
+    return await execute_detection(provider=provider, model="d1", top_k=top_k, items=items, settings=configured, limiter=limiter)
+
+
+def guesses_for(*predictions: Prediction):
+    return lambda texts, model, top_k: [list(predictions) for _ in texts]
+
+
+def detect_failing(kind: str, message: str = "HTTP 500"):
+    def handler(texts, model, top_k):
+        raise ProviderError(message, kind)
+    return handler
+
+
+async def test_detection_returns_one_outcome_per_item_in_order_with_one_call():
+    provider = FakeFullProvider()
+    outcomes = await detect(provider, make_items("a", "b", "c"), top_k=2)
+    assert [(o.id, o.status, o.text, o.error) for o in outcomes] == [
+        ("i0", "ok", None, None), ("i1", "ok", None, None), ("i2", "ok", None, None)]
+    assert all(o.predictions == (Prediction("kn", "Knda", 0.9), Prediction("hi", "Deva", 0.05)) for o in outcomes)
+    assert provider.detect_calls == [(["a", "b", "c"], "d1", 2)]
+
+
+async def test_detection_with_no_items_makes_no_call():
+    provider = FakeFullProvider()
+    assert await detect(provider, []) == []
+    assert provider.detect_calls == []
+
+
+async def test_detection_sorts_best_first_and_cuts_to_top_k_even_when_the_provider_did_not():
+    wrong = guesses_for(Prediction("en", "Latn", 0.1), Prediction("kn", "Knda", 0.6), Prediction("hi", "Deva", 0.3))
+    (outcome,) = await detect(FakeFullProvider(detect_handler=wrong), make_items("a"), top_k=2)
+    assert [guess.language for guess in outcome.predictions] == ["kn", "hi"]
+    (outcome,) = await detect(FakeFullProvider(detect_handler=wrong), make_items("a"), top_k=5)
+    assert [guess.language for guess in outcome.predictions] == ["kn", "hi", "en"]
+
+
+async def test_detection_drops_unusable_guesses_and_keeps_the_rest():
+    bad = guesses_for(Prediction("", "Latn", 0.5), Prediction("  ", None, 0.5), Prediction("hi", None, 1.5), Prediction("ta", None, -0.1),
+                      Prediction("kn", "Knda", 0.4))
+    (outcome,) = await detect(FakeFullProvider(detect_handler=bad), make_items("a"), top_k=5)
+    assert outcome.predictions == (Prediction("kn", "Knda", 0.4),)
+
+
+@pytest.mark.parametrize("answer", [[], [Prediction("", None, 0.5)], [Prediction("kn", None, 2.0)]])
+async def test_an_item_without_a_usable_guess_fails_alone_as_a_service_error(answer):
+    def handler(texts, model, top_k):
+        return [answer if text == "none" else kannada_guess([text], model, top_k)[0] for text in texts]
+
+    outcomes = await detect(FakeFullProvider(detect_handler=handler), make_items("a", "none", "b"))
+    assert [o.status for o in outcomes] == ["ok", "failed", "ok"]
+    assert (outcomes[1].error.kind, outcomes[1].error.message) == (ERROR_SERVICE, "provider returned no language for this text")
+    assert outcomes[1].predictions is None
+
+
+async def test_when_no_text_gets_a_guess_it_is_a_failure_per_item_not_an_outage():
+    outcomes = await detect(FakeFullProvider(detect_handler=lambda texts, model, top_k: [[] for _ in texts]), make_items("a", "b"))
+    assert [o.status for o in outcomes] == ["failed", "failed"]
+
+
+async def test_a_text_over_the_limit_fails_detection_without_a_call_and_without_echoing_it():
+    provider = FakeFullProvider()
+    outcomes = await detect(provider, make_items("ok", "y" * 11), MAX_TEXT_CHARS=10)
+    assert [o.status for o in outcomes] == ["ok", "failed"]
+    assert outcomes[1].error.kind == ERROR_BAD_REQUEST and outcomes[1].error.message == "text is longer than 10 characters"
+    assert provider.detect_calls == [(["ok"], "d1", 1)]
+
+
+async def test_detection_ignores_the_character_limit_of_the_provider_for_chunking():
+    provider = FakeFullProvider(max_chars=3)           # translation limit; detection has none
+    await detect(provider, make_items("aaaa", "bbbb", "cccc"))
+    assert len(provider.detect_calls) == 1
+
+
+async def test_a_rejected_detection_batch_is_retried_one_by_one_and_only_the_culprit_fails():
+    def handler(texts, model, top_k):
+        if "bad" in texts:
+            raise ProviderError("HTTP 400", ERROR_BAD_REQUEST)
+        return kannada_guess(texts, model, top_k)
+
+    provider = FakeFullProvider(detect_handler=handler)
+    outcomes = await detect(provider, make_items("a", "bad", "b"))
+    assert [o.status for o in outcomes] == ["ok", "failed", "ok"]
+    assert outcomes[1].error.kind == ERROR_BAD_REQUEST
+    assert sorted(call[0] for call in provider.detect_calls) == [["a"], ["a", "bad", "b"], ["b"], ["bad"]]
+
+
+@pytest.mark.parametrize("kind", [ERROR_SERVICE, ERROR_AUTH, ERROR_QUOTA])
+async def test_a_detection_outage_raises_with_one_call(kind):
+    provider = FakeFullProvider(detect_handler=detect_failing(kind))
+    with pytest.raises(ProviderError) as err:
+        await detect(provider, make_items("a", "b", "c"))
+    assert err.value.kind == kind
+    assert len(provider.detect_calls) == 1
+
+
+async def test_a_single_text_rejected_by_detection_is_not_an_outage():
+    outcomes = await detect(FakeFullProvider(detect_handler=detect_failing(ERROR_BAD_REQUEST)), make_items("a"))
+    assert outcomes[0].status == "failed" and outcomes[0].error.kind == ERROR_BAD_REQUEST
+
+
+@pytest.mark.parametrize("answer", [None, "kn", [None], [["kn"]], [[("kn", 0.9)]], [[Prediction("kn", None, 0.9), "kn"]], {"kn": 0.9}])
+async def test_a_detection_answer_that_breaks_the_contract_fails_the_chunk_as_a_service_error(answer):
+    def handler(texts, model, top_k):
+        return answer if "bad" in texts else kannada_guess(texts, model, top_k)
+
+    outcomes = await detect(FakeFullProvider(detect_handler=handler, detect_batch_size=1), make_items("bad", "a"))
+    assert [o.status for o in outcomes] == ["failed", "ok"]
+    assert (outcomes[0].error.kind, outcomes[0].error.message) == (ERROR_SERVICE, "provider returned an unexpected answer")
+
+
+async def test_a_detection_answer_with_the_wrong_number_of_lists_is_a_service_failure():
+    with pytest.raises(ProviderError, match="asked for 2 outputs, got 1"):
+        await detect(FakeFullProvider(detect_handler=lambda texts, model, top_k: [[Prediction("kn", None, 0.9)]]), make_items("a", "b"))
+    with pytest.raises(ProviderError, match="asked for 1 outputs, got 2"):
+        await detect(FakeFullProvider(detect_handler=lambda texts, model, top_k: [[Prediction("kn", None, 0.9)]] * 2), make_items("a"))
+
+
+async def test_an_unexpected_exception_of_the_detector_fails_its_chunk_without_its_message():
+    def handler(texts, model, top_k):
+        raise RuntimeError(f"cannot detect {texts[0]}")
+
+    with pytest.raises(ProviderError) as err:
+        await detect(FakeFullProvider(detect_handler=handler), make_items("secret-text"))
+    assert err.value.message == "provider call failed" and "secret-text" not in str(err.value)
+
+
+async def test_the_detection_chunks_follow_detect_batch_size_and_keep_the_order():
+    provider = FakeFullProvider(detect_batch_size=2, batch_size=100)     # translation batch size is not used
+    outcomes = await detect(provider, make_items(*"abcde"))
+    assert sorted(len(call[0]) for call in provider.detect_calls) == [1, 2, 2]
+    assert [o.id for o in outcomes] == ["i0", "i1", "i2", "i3", "i4"] and all(o.status == "ok" for o in outcomes)
+
+
+async def test_a_detector_that_takes_one_text_per_call_runs_the_calls_together_within_the_limit():
+    provider = FakeFullProvider(detect_batch_size=1, delay=0.02)
+    outcomes = await detect(provider, make_items(*"abcdefgh"), MAX_CONCURRENT_PROVIDER_CALLS=3)
+    assert len(provider.detect_calls) == 8 and all(o.status == "ok" for o in outcomes)
+    assert 1 < provider.peak <= 3
+
+
+async def test_detection_shares_the_limiter_of_its_provider():
+    provider = FakeFullProvider(detect_batch_size=1, delay=0.02)
+    limiter = asyncio.Semaphore(2)
+    await asyncio.gather(detect(provider, make_items(*"abcd"), limiter=limiter), detect(provider, make_items(*"efgh"), limiter=limiter))
+    assert provider.peak == 2
+
+
+async def test_a_detection_request_where_every_call_hit_the_deadline_is_a_service_failure():
+    with pytest.raises(ProviderError) as err:
+        await detect(FakeFullProvider(delay=5.0), make_items("a"), REQUEST_TIMEOUT_SECONDS=0.1)
+    assert (err.value.kind, err.value.message) == (ERROR_SERVICE, "request timeout")
+
+
+async def test_detection_items_finished_before_the_deadline_keep_their_result():
+    class Slow(FakeFullProvider):
+        async def detect(self, texts, model, top_k):
+            if texts == ["slow"]:
+                await asyncio.sleep(5.0)
+            return await super().detect(texts, model, top_k)
+
+    outcomes = await detect(Slow(detect_batch_size=1), make_items("fast", "slow"), REQUEST_TIMEOUT_SECONDS=0.2)
+    assert [o.status for o in outcomes] == ["ok", "failed"]
+    assert outcomes[1].error.message == "request timeout"
+
+
+# ======================================================================================================= transliterate-translate
+async def roman(provider, items, *, limiter: asyncio.Semaphore | None = None, **settings) -> list[ItemOutcome]:
+    if "REQUEST_TIMEOUT_SECONDS" in settings:
+        settings.setdefault("BHASHINI_TIMEOUT_SECONDS", settings["REQUEST_TIMEOUT_SECONDS"])
+        settings.setdefault("GOOGLE_TIMEOUT_SECONDS", settings["REQUEST_TIMEOUT_SECONDS"])
+    configured = make_settings(**settings)
+    limiter = limiter if limiter is not None else asyncio.Semaphore(configured.MAX_CONCURRENT_PROVIDER_CALLS)
+    return await execute_transliterate_translate(provider=provider, translation_model="m1", transliteration_model="x1", source="kn",
+                                                 target="en", items=items, settings=configured, limiter=limiter)
+
+
+def two_step_failing(kind: str, message: str = "HTTP 500"):
+    def handler(texts):
+        raise ProviderError(message, kind)
+    return handler
+
+
+async def test_transliterate_translate_returns_the_translation_and_the_spelling_in_order_with_one_call():
+    provider = FakeFullProvider()
+    outcomes = await roman(provider, make_items("a", "b"))
+    assert [(o.id, o.status, o.text, o.transliterated_text, o.error) for o in outcomes] == [
+        ("i0", "ok", "EN:a", "NATIVE:a", None), ("i1", "ok", "EN:b", "NATIVE:b", None)]
+    assert provider.two_step_calls == [(["a", "b"], "kn", "en", "m1", "x1")]
+
+
+async def test_transliterate_translate_with_no_items_makes_no_call():
+    provider = FakeFullProvider()
+    assert await roman(provider, []) == []
+    assert provider.two_step_calls == []
+
+
+async def test_transliterate_translate_strips_both_texts():
+    provider = FakeFullProvider(two_step_handler=lambda texts: [TwoStepText("  native  ", "\n english \t") for _ in texts])
+    (outcome,) = await roman(provider, make_items("a"))
+    assert (outcome.text, outcome.transliterated_text) == ("english", "native")
+
+
+async def test_a_text_over_the_limit_fails_transliterate_translate_without_a_call():
+    provider = FakeFullProvider()
+    outcomes = await roman(provider, make_items("ok", "y" * 11), MAX_TEXT_CHARS=10)
+    assert [o.status for o in outcomes] == ["ok", "failed"]
+    assert outcomes[1].error.kind == ERROR_BAD_REQUEST and outcomes[1].error.message == "text is longer than 10 characters"
+    assert outcomes[1].transliterated_text is None
+    assert provider.two_step_calls == [(["ok"], "kn", "en", "m1", "x1")]
+
+
+async def test_a_rejected_transliterate_translate_batch_is_retried_one_by_one():
+    def handler(texts):
+        if "bad" in texts:
+            raise ProviderError("HTTP 400", ERROR_BAD_REQUEST)
+        return two_steps(texts)
+
+    provider = FakeFullProvider(two_step_handler=handler)
+    outcomes = await roman(provider, make_items("a", "bad", "b"))
+    assert [o.status for o in outcomes] == ["ok", "failed", "ok"]
+    assert [outcomes[0].transliterated_text, outcomes[2].text] == ["NATIVE:a", "EN:b"]
+    assert sorted(call[0] for call in provider.two_step_calls) == [["a"], ["a", "bad", "b"], ["b"], ["bad"]]
+
+
+@pytest.mark.parametrize("kind", [ERROR_SERVICE, ERROR_AUTH, ERROR_QUOTA])
+async def test_a_transliterate_translate_outage_raises_with_one_call(kind):
+    provider = FakeFullProvider(two_step_handler=two_step_failing(kind))
+    with pytest.raises(ProviderError) as err:
+        await roman(provider, make_items("a", "b"))
+    assert err.value.kind == kind and len(provider.two_step_calls) == 1
+
+
+@pytest.mark.parametrize("answer", [
+    None, "EN", ["EN"], [("n", "e")], [{"transliterated": "n", "translated": "e"}], [None],
+    [TwoStepText(1, "e")], [TwoStepText("n", None)], [TwoStepText(b"n", "e")],
+])
+async def test_a_transliterate_translate_answer_that_breaks_the_contract_fails_the_chunk_as_a_service_error(answer):
+    def handler(texts):
+        return answer if "bad" in texts else two_steps(texts)
+
+    outcomes = await roman(FakeFullProvider(two_step_handler=handler, batch_size=1), make_items("bad", "a"))
+    assert [o.status for o in outcomes] == ["failed", "ok"]
+    assert (outcomes[0].error.kind, outcomes[0].error.message) == (ERROR_SERVICE, "provider returned an unexpected answer")
+
+
+async def test_a_transliterate_translate_answer_with_the_wrong_count_is_a_service_failure():
+    with pytest.raises(ProviderError, match="asked for 2 outputs, got 1"):
+        await roman(FakeFullProvider(two_step_handler=lambda texts: [TwoStepText("n", "e")]), make_items("a", "b"))
+    with pytest.raises(ProviderError, match="asked for 1 outputs, got 3"):
+        await roman(FakeFullProvider(two_step_handler=lambda texts: [TwoStepText("n", "e")] * 3), make_items("a"))
+
+
+@pytest.mark.parametrize("step, message", [
+    (TwoStepText("native", ""), "provider returned an empty text"),
+    (TwoStepText("native", "   "), "provider returned an empty text"),
+    (TwoStepText("", "english"), "provider returned an empty text"),
+    (TwoStepText(" \n", "english"), "provider returned an empty text"),
+    (TwoStepText("native", "bad \ud800 half"), "provider returned a text that is not valid Unicode"),
+    (TwoStepText("bad \ud800 half", "english"), "provider returned a text that is not valid Unicode"),
+])
+async def test_an_empty_or_broken_text_in_either_step_fails_that_item_only(step, message):
+    def handler(texts):
+        return [step if text == "bad" else TwoStepText(f"N:{text}", f"E:{text}") for text in texts]
+
+    outcomes = await roman(FakeFullProvider(two_step_handler=handler), make_items("a", "bad", "b"))
+    assert [o.status for o in outcomes] == ["ok", "failed", "ok"]
+    assert (outcomes[1].error.kind, outcomes[1].error.message) == (ERROR_SERVICE, message)
+    assert outcomes[1].text is None and outcomes[1].transliterated_text is None       # nothing half done is returned
+    assert outcomes[0].transliterated_text.encode("utf-8")
+
+
+async def test_an_unexpected_exception_of_transliterate_translate_is_not_returned():
+    def handler(texts):
+        raise RuntimeError(f"cannot do {texts[0]}")
+
+    with pytest.raises(ProviderError) as err:
+        await roman(FakeFullProvider(two_step_handler=handler), make_items("secret-text"))
+    assert err.value.message == "provider call failed" and "secret-text" not in str(err.value)
+
+
+async def test_transliterate_translate_chunks_follow_the_batch_size_and_character_limit():
+    provider = FakeFullProvider(batch_size=2, max_chars=4)
+    outcomes = await roman(provider, make_items("aa", "bb", "cc", "ddd", "e"))
+    assert [call[0] for call in sorted(provider.two_step_calls)] == [["aa", "bb"], ["cc"], ["ddd", "e"]]
+    assert [o.id for o in outcomes] == ["i0", "i1", "i2", "i3", "i4"]
+
+
+async def test_transliterate_translate_calls_run_together_within_the_limit_and_the_shared_limiter():
+    provider = FakeFullProvider(batch_size=1, delay=0.02)
+    outcomes = await roman(provider, make_items(*"abcdefgh"), MAX_CONCURRENT_PROVIDER_CALLS=3)
+    assert len(provider.two_step_calls) == 8 and all(o.status == "ok" for o in outcomes)
+    assert 1 < provider.peak <= 3
+    provider = FakeFullProvider(batch_size=1, delay=0.02)
+    limiter = asyncio.Semaphore(2)
+    await asyncio.gather(roman(provider, make_items(*"abcd"), limiter=limiter), roman(provider, make_items(*"efgh"), limiter=limiter))
+    assert provider.peak == 2
+
+
+async def test_a_transliterate_translate_request_where_every_call_hit_the_deadline_is_a_service_failure():
+    with pytest.raises(ProviderError) as err:
+        await roman(FakeFullProvider(delay=5.0), make_items("a"), REQUEST_TIMEOUT_SECONDS=0.1)
+    assert (err.value.kind, err.value.message) == (ERROR_SERVICE, "request timeout")
+
+
+async def test_transliterate_translate_items_finished_before_the_deadline_keep_their_result():
+    class Slow(FakeFullProvider):
+        async def transliterate_translate(self, texts, source, target, translation_model, transliteration_model):
+            if texts == ["slow"]:
+                await asyncio.sleep(5.0)
+            return await super().transliterate_translate(texts, source, target, translation_model, transliteration_model)
+
+    outcomes = await roman(Slow(batch_size=1), make_items("fast", "slow"), REQUEST_TIMEOUT_SECONDS=0.2)
+    assert [o.status for o in outcomes] == ["ok", "failed"]
+    assert outcomes[1].error.message == "request timeout" and outcomes[0].transliterated_text == "NATIVE:fast"

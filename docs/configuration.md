@@ -33,8 +33,9 @@ service with its default, so you only set what you want to change.
 | `BHASHINI_TOKEN` | Required while `bhashini` is allowed. Your Bhashini (Dhruva) API token. Secret |
 | `ALLOWED_PROVIDERS` | Which providers requests may use. Default `bhashini`. Add `google` only after reading [Enabling Google](enabling-google.md) |
 | `DEFAULT_TRANSLATION_PROVIDER`, `DEFAULT_TRANSLATION_MODEL` | What `/v1/translate` uses when a request names no provider and model. Empty by default, which makes callers name them. Set both or neither |
-| `DEFAULT_TRANSLITERATION_PROVIDER`, `DEFAULT_TRANSLITERATION_MODEL` | The same for `/v1/transliterate` |
-| `BHASHINI_TRANSLATION_MODELS`, `BHASHINI_TRANSLITERATION_MODELS` | The models a request may name. Remove one to forbid it. See [Providers and models](providers.md) |
+| `DEFAULT_TRANSLITERATION_PROVIDER`, `DEFAULT_TRANSLITERATION_MODEL` | The same for `/v1/transliterate`. `/v1/transliterate-translate` uses the translation and the transliteration defaults together |
+| `DEFAULT_DETECTION_PROVIDER`, `DEFAULT_DETECTION_MODEL` | The same for `/v1/detect-language` |
+| `BHASHINI_TRANSLATION_MODELS`, `BHASHINI_TRANSLITERATION_MODELS`, `BHASHINI_DETECTION_MODELS` | The models a request may name. Remove one to forbid it. See [Providers and models](providers.md) |
 
 ### Set limits and timeouts
 
@@ -121,6 +122,8 @@ RATE_LIMIT_PER_MINUTE=120
 | `DEFAULT_TRANSLATION_MODEL` | empty | text | no | Model that goes with it. Set both or neither; the provider must be allowed and the model must be in its translation list. |
 | `DEFAULT_TRANSLITERATION_PROVIDER` | empty | text | no | The same for `/v1/transliterate`. |
 | `DEFAULT_TRANSLITERATION_MODEL` | empty | text | no | The same for `/v1/transliterate`. |
+| `DEFAULT_DETECTION_PROVIDER` | empty | text | no | Provider used by `/v1/detect-language` when the request names none. Empty means the request must name provider and model. |
+| `DEFAULT_DETECTION_MODEL` | empty | text | no | Model that goes with it. Set both or neither; the model must be in the provider's detection list. Bhashini detection is not stable: see [Providers and models](providers.md). |
 
 ### Bhashini
 
@@ -133,6 +136,7 @@ RATE_LIMIT_PER_MINUTE=120
 | `BHASHINI_MAX_BATCH_SIZE` | `10` | integer | no | Texts sent in one call. At least 1. |
 | `BHASHINI_TRANSLATION_MODELS` | `bhashini/bodhan/Indic-trans-v4,ai4bharat/indictrans-v2-all-gpu--t4,bhashini/iiith/nmt-all` | list | no | Translation models a request may name. |
 | `BHASHINI_TRANSLITERATION_MODELS` | `ai4bharat/indicxlit--cpu-fsv2` | list | no | Transliteration models a request may name. The two Bhashini lists must not both be empty. A model must be one the service has a language table for. |
+| `BHASHINI_DETECTION_MODELS` | `bhashini/iiiith/indic-lang-detection-all,bhashini/indic-lang-detection-all,bhashini/indic/tld` | list | no | Language detection models a request may name. None of the three is reliable on its own; the [measured results](providers.md#measured-on-real-answers) show how they differ. |
 
 ### Google Cloud Translation
 
@@ -145,6 +149,7 @@ Google is implemented but switched off by default and not verified against the r
 | `GOOGLE_APPLICATION_CREDENTIALS` | empty | path | the file is | Path of the service account key file (the path, never the content). Required when `google` is allowed, and the file must exist. |
 | `GOOGLE_TRANSLATION_MODELS` | `general/nmt` | list | no | Translation models a request may name. |
 | `GOOGLE_TRANSLITERATION_MODELS` | empty | list | no | Transliteration models a request may name; empty because Google offers none. The two Google lists must not both be empty. |
+| `GOOGLE_DETECTION_MODELS` | `language-detection/default` | list | no | Language detection models a request may name. |
 | `GOOGLE_MAX_BATCH_SIZE` | `50` | integer | no | Texts sent in one call. At least 1. |
 | `GOOGLE_TIMEOUT_SECONDS` | `60.0` | number | no | Seconds to wait for one call. Greater than 0. |
 | `GOOGLE_MAX_RETRIES` | `3` | integer | no | Retries after a retryable error. `0` means none. |

@@ -378,6 +378,21 @@ async def test_a_real_answer_of_every_documented_json_operation_validates_agains
     """One call per documented operation with a 200 or 201 JSON answer; Env.call already checks each against its schema, this test makes
     sure that none of the operations was left out."""
     bhashini = FakeBhashini({FARMING: "Business"})
+
+    def two_steps_and_detection(payload):
+        """The answers of the two new operations: a detection step and a transliteration step followed by a translation step."""
+        steps = [task["taskType"] for task in payload["pipelineTasks"]]
+        inputs = texts_of(payload)
+        if steps == ["txt-lang-detection"]:
+            guess = {"langCode": "kn", "scriptCode": "Knda", "langScore": 0.97}
+            return httpx.Response(200, json={"pipelineResponse": [{"output": [{"langPrediction": [guess]} for _ in inputs]}]})
+        if steps == ["transliteration", "translation"]:
+            return httpx.Response(200, json={"pipelineResponse": [
+                {"output": [{"source": text, "target": [FARMING]} for text in inputs]},
+                {"output": [{"source": FARMING, "target": "Business"} for _ in inputs]}]})
+        return None
+
+    bhashini.hooks.append(two_steps_and_detection)
     async with await Env.start(pg, bhashini=bhashini, ENABLE_COMPARE=True) as env:
         seen: set[tuple[str, str]] = set()
 
@@ -400,6 +415,13 @@ async def test_a_real_answer_of_every_documented_json_operation_validates_agains
         await hit("POST", "/v1/transliterate", await env.post("/v1/transliterate", {
             "provider": "bhashini", "model": TRANSLITERATE_MODEL, "source_language": "en", "target_language": "kn",
             "items": [{"id": "a", "text": "x"}]}), 200)
+        romanized = await env.post("/v1/transliterate-translate", {
+            "provider": "bhashini", "model": TRANSLATE_MODEL, "transliteration_model": TRANSLITERATE_MODEL, "source_language": "kn",
+            "items": [{"id": "a", "text": "vyavasaya"}], "options": {"glossary": "flag"}})
+        await hit("POST", "/v1/transliterate-translate", romanized, 200)
+        await hit("POST", "/v1/detect-language", await env.post("/v1/detect-language", {
+            "provider": "bhashini", "model": "bhashini/indic-lang-detection-all", "top_k": 2,
+            "items": [{"id": "a", "text": FARMING}]}), 200)
         await hit("POST", "/v1/compare", await env.post("/v1/compare", {
             "task": "translate", "source_language": "kn", "items": [{"id": "a", "text": "x"}],
             "targets": [{"provider": "bhashini", "model": TRANSLATE_MODEL}, {"provider": "bhashini", "model": NMT_MODEL}]}), 200)
@@ -413,6 +435,8 @@ async def test_a_real_answer_of_every_documented_json_operation_validates_agains
         assert seen == documented
         # the glossary action of the translate answer uses the documented alias 'from'
         assert translated.json()["results"][0]["glossary"][0]["from"] == "Business"
+        assert romanized.json()["results"][0]["transliterated_text"] == FARMING
+        assert romanized.json()["results"][0]["glossary"][0]["from"] == "Business"
         assert env.problems == []
 
 

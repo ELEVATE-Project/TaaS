@@ -40,7 +40,7 @@ _CONFLICT = "The change is refused: a duplicate, a status move that is not allow
 
 def _extra_for(path: str, method: str) -> dict[str, str]:
     extra: dict[str, str] = {}
-    if path in ("/v1/translate", "/v1/transliterate", "/v1/compare"):
+    if path in ("/v1/translate", "/v1/transliterate", "/v1/transliterate-translate", "/v1/detect-language", "/v1/compare"):
         extra.update(_PROVIDER_CALLS)
     if path == "/v1/compare":
         extra["404"] = _NOT_FOUND
@@ -54,8 +54,9 @@ def _extra_for(path: str, method: str) -> dict[str, str]:
 
 
 INFO_DESCRIPTION = """\
-TaaS translates and transliterates short texts between Indian languages and English through Bhashini, and lets a team keep a glossary of
-corrections for words a model is known to translate wrongly. It never stores the text you send.
+TaaS translates and transliterates short texts between Indian languages and English through Bhashini, translates Romanized text (an
+Indian language written in Latin letters) in one call, guesses the language of a text, and lets a team keep a glossary of corrections for
+words a model is known to translate wrongly. It never stores the text you send.
 
 ## Authentication
 
@@ -97,6 +98,9 @@ SECURITY_SCHEMES = {
 
 TAGS = [
     {"name": "Translate", "description": "Translate and transliterate texts. The provider and model are chosen in each request."},
+    {"name": "Detect language",
+     "description": "Guess the language of a text. **The guess is not reliable enough to act on without a check**: the available models "
+                    "disagree with each other, so read the confidence and send low-confidence texts to a person."},
     {"name": "Providers", "description": "What this deployment can do: providers, models, languages and limits."},
     {"name": "Glossary",
      "description": "Corrections for words a model translates wrongly, and their export in the Bhashini glossary template."},
@@ -122,6 +126,25 @@ OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
         "Converts the spelling of each text from one language or script to another without translating it, for example a name written in "
         "Latin letters (`en`) into Kannada script (`kn`). It works like `/v1/translate`, with a transliteration model, and has no glossary "
         "option."),
+    ("post", "/v1/transliterate-translate"): (
+        "Translate", "Translate Romanized text",
+        "For text in an Indian language written in Latin letters, such as `nanage shikshaka aagabeku` (Kannada). Each text is first "
+        "spelled in the language's own script and then translated into `target_language` (English by default), in one provider call. "
+        "`source_language` is the language of the text (`kn`), never `en`. `model` is the translation model and `transliteration_model` "
+        "the model that does the spelling; `provider`, `model` and `transliteration_model` are given together, or all left out to use "
+        "the deployment's defaults.\n\nEvery result has `text` (the translation) and `transliterated_text` (the native-script spelling "
+        "in between), so a person can see where a wrong translation came from.\n\n"
+        "Only a provider that can do both steps may be used (Bhashini); Google has no transliteration and is refused with 422. With "
+        "`options.glossary` set and `target_language` `en`, the glossary is matched against the native-script spelling."),
+    ("post", "/v1/detect-language"): (
+        "Detect language", "Detect the language of texts",
+        "Returns, for each text, up to `top_k` (1 to 5, default 1) guesses of its language, best first: the language code, the script "
+        "(ISO 15924, for example `Latn` for Latin letters or `Knda` for Kannada) and a confidence between 0 and 1.\n\n"
+        "**Treat the answer as a guess.** The detection models of Bhashini disagree with each other: on Romanized text or short answers "
+        "they are often wrong, and a confidence is not a promise. Use the confidence, ask for several guesses with `top_k`, and have a "
+        "person look at what is uncertain. The script is the provider's value when it gives one and otherwise is read from the letters of "
+        "the text. Language codes are the provider's own; Google's `mni-Mtei` is returned as `mni`. The call needs `provider` and `model` "
+        "together unless the deployment sets a detection default."),
     ("post", "/v1/compare"): (
         "Compare", "Compare providers side by side",
         "Runs the same `items` through two to four provider and model pairs and returns every output next to each other. A pair that fails "
@@ -129,8 +152,9 @@ OPERATIONS: dict[tuple[str, str], tuple[str, str, str]] = {
         "glossary is not applied."),
     ("get", "/v1/providers"): (
         "Providers", "List providers, models, languages and limits",
-        "Returns the providers this deployment has switched on, for each the models of the translation and transliteration tasks with the "
-        "language codes each supports, the default provider and model per task, and the active limits."),
+        "Returns the providers this deployment has switched on, for each the models of the translation, transliteration and detection "
+        "tasks (with the language codes each supports, where the provider lists them), whether it can serve `/v1/transliterate-translate`, "
+        "the default provider and model per task, and the active limits."),
     ("get", "/v1/glossary/entries"): (
         "Glossary", "List glossary entries",
         "Lists the calling tenant's entries, newest first, with paging (`limit`, `offset`) and the filters `status`, `language` and `q` (a "
@@ -213,6 +237,29 @@ SCHEMA_EXAMPLES: dict[str, Any] = {
         "items": [{"id": "place-1", "text": "Mysuru"}],
     },
     "TaskResponse": _example_translate_response(),
+    "TransliterateTranslateRequest": {
+        "provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+        "source_language": "kn", "target_language": "en",
+        "items": [{"id": "response-18:1", "text": "nanage shikshaka aagabeku"}], "options": {"glossary": "off"},
+    },
+    "TransliterateTranslateResponse": {
+        "request_id": "req_01MAA4XQ7N2H5B8D0F3J6K9M1P", "provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4",
+        "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2", "source_language": "kn", "target_language": "en",
+        "results": [{"id": "response-18:1", "status": "ok", "text": "I want to be a teacher.",
+                     "transliterated_text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು", "corrected": False, "glossary": []}],
+        "usage": {"items": 1, "chars": 25, "failed": 0}, "glossary": {"applied": 0, "flagged": 0},
+    },
+    "DetectLanguageRequest": {
+        "provider": "bhashini", "model": "bhashini/iiiith/indic-lang-detection-all", "top_k": 1,
+        "items": [{"id": "response-19:1", "text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು"}, {"id": "response-19:2", "text": "nanage shikshaka aagabeku"}],
+    },
+    "DetectLanguageResponse": {
+        "request_id": "req_01MAA4Y0C4E6G8J1L3N5Q7S9V2", "provider": "bhashini", "model": "bhashini/iiiith/indic-lang-detection-all",
+        "results": [
+            {"id": "response-19:1", "status": "ok", "predictions": [{"language": "kn", "script": "Knda", "confidence": 0.9978}]},
+            {"id": "response-19:2", "status": "ok", "predictions": [{"language": "unknown", "script": "Latn", "confidence": 0.86}]}],
+        "usage": {"items": 2, "chars": 43, "failed": 0},
+    },
     "CompareRequest": _example_compare_request(),
     "CompareResponse": {
         "request_id": "req_01MA7K0B2Y6N4Q8V0W3E5R7T9Z", "task": "translate", "source_language": "kn", "target_language": "en",

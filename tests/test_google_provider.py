@@ -8,7 +8,7 @@ from google.auth import exceptions as auth_exc
 from tests.conftest import make_settings
 from tests.helpers_google import FakeClient, SleepRecorder, echo_upper, synthetic_key_file
 from translation_service.providers import google as google_module
-from translation_service.providers.base import Provider, ProviderError, Task
+from translation_service.providers.base import Detector, Prediction, Provider, ProviderError, Task, TransliterateTranslator
 from translation_service.providers.google import (
     GOOGLE_LANGUAGE_CODES,
     MAX_CHARS_PER_CALL,
@@ -558,3 +558,259 @@ async def test_aclose_tolerates_a_synchronous_close():
     provider = GoogleProvider(make_settings(GOOGLE_PROJECT_ID="p"), client=Client())
     await provider.aclose()
     assert Client.transport.closed
+
+
+# ================================================================================================================ detection
+DETECT_MODEL = "language-detection/default"
+DETECT_PATH = "projects/proj-1/locations/global/models/language-detection/default"
+
+
+async def test_detect_request_shape():
+    provider, client = build()
+    await provider.detect(["nanage shikshaka aagabeku"], DETECT_MODEL, 1)
+    assert client.detect_calls == [{
+        "parent": "projects/proj-1/locations/global",
+        "content": "nanage shikshaka aagabeku",
+        "mime_type": "text/plain",
+        "model": DETECT_PATH,
+        "timeout": 60.0,
+        "retry": None,
+    }]
+    assert client.calls == []              # no translation call
+
+
+async def test_detect_location_and_timeout_come_from_the_settings():
+    provider, client = build(GOOGLE_LOCATION="us-central1", GOOGLE_TIMEOUT_SECONDS=7.5)
+    await provider.detect(["x"], DETECT_MODEL, 1)
+    call = client.detect_calls[0]
+    assert call["parent"] == "projects/proj-1/locations/us-central1"
+    assert call["model"] == "projects/proj-1/locations/us-central1/models/language-detection/default"
+    assert call["timeout"] == 7.5 and call["retry"] is None
+
+
+async def test_detect_makes_one_call_per_text_and_keeps_the_order():
+    def by_text(kwargs):
+        return [(kwargs["content"].split("-")[0], 0.5)]
+
+    provider, client = build()
+    client.detect_script = [by_text] * 4
+    out = await provider.detect(["kn-1", "hi-2", "ta-3", "te-4"], DETECT_MODEL, 1)
+    assert [call["content"] for call in client.detect_calls] == ["kn-1", "hi-2", "ta-3", "te-4"]
+    assert [found[0].language for found in out] == ["kn", "hi", "ta", "te"]
+
+
+def test_google_detects_one_text_per_call():
+    assert build()[0].detect_batch_size == 1
+    assert build(GOOGLE_MAX_BATCH_SIZE=7)[0].detect_batch_size == 1
+
+
+async def test_detect_with_no_texts_makes_no_call():
+    provider, client = build()
+    assert await provider.detect([], DETECT_MODEL, 1) == []
+    assert client.detect_calls == []
+
+
+async def test_detect_sorts_best_first_and_cuts_to_top_k():
+    provider, client = build()
+    client.detect_script = [[("en", 0.1), ("hi", 0.5), ("kn", 0.7), ("ta", 0.2)]] * 3
+    assert [g.language for g in (await provider.detect(["a"], DETECT_MODEL, 5))[0]] == ["kn", "hi", "ta", "en"]
+    assert [g.language for g in (await provider.detect(["a"], DETECT_MODEL, 2))[0]] == ["kn", "hi"]
+    assert [g.language for g in (await provider.detect(["a"], DETECT_MODEL, 1))[0]] == ["kn"]
+
+
+async def test_detect_maps_the_google_code_of_manipuri_to_the_api_code():
+    provider, client = build()
+    client.detect_script = [[("mni-Mtei", 0.8), ("mni", 0.1), ("bn", 0.05)]]
+    out = await provider.detect(["a"], DETECT_MODEL, 3)
+    assert [g.language for g in out[0]] == ["mni", "mni", "bn"]
+
+
+async def test_detect_passes_on_a_code_it_does_not_map():
+    provider, client = build()
+    client.detect_script = [[("zh-CN", 0.8), (" kn ", 0.1)]]
+    assert [g.language for g in (await provider.detect(["a"], DETECT_MODEL, 2))[0]] == ["zh-CN", "kn"]
+
+
+async def test_detect_script_is_guessed_from_the_letters_because_google_gives_none():
+    provider, client = build()
+    out = await provider.detect(["ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು", "nanage shikshaka aagabeku", "मुझे शिक्षक बनना है", "12345"], DETECT_MODEL, 1)
+    assert [found[0].script for found in out] == ["Knda", "Latn", "Deva", None]
+
+
+async def test_detect_confidence_is_rounded_and_a_guess_outside_zero_to_one_is_dropped():
+    provider, client = build()
+    client.detect_script = [[("kn", 0.123456), ("hi", 1.5), ("ta", -0.1), ("te", 1.0), ("", 0.9)]]
+    out = await provider.detect(["a"], DETECT_MODEL, 5)
+    assert out == [[Prediction("te", "Latn", 1.0), Prediction("kn", "Latn", 0.1235)]]
+
+
+async def test_detect_with_no_languages_in_the_answer_is_an_empty_list():
+    provider, client = build()
+    client.detect_script = [[]]
+    assert await provider.detect(["a"], DETECT_MODEL, 1) == [[]]
+
+
+async def test_detect_with_a_model_outside_the_allow_list_is_a_bad_request_without_a_call():
+    provider, client = build()
+    for model in ("general/nmt", "language-detection/other", ""):
+        with pytest.raises(ProviderError) as info:
+            await provider.detect(["x"], model, 1)
+        assert info.value.kind == "bad_request"
+        assert info.value.message == "model is not allowed for detection"
+    assert client.detect_calls == []
+
+
+async def test_the_detection_models_come_from_the_settings():
+    provider, client = build(GOOGLE_DETECTION_MODELS="language-detection/default, language-detection/v2")
+    assert provider.detection_models() == ("language-detection/default", "language-detection/v2")
+    await provider.detect(["x"], "language-detection/v2", 1)
+    assert client.detect_calls[0]["model"].endswith("/models/language-detection/v2")
+    assert build()[0].detection_models() == (DETECT_MODEL,)
+
+
+@pytest.mark.parametrize("top_k", [0, -1, 101])
+async def test_detect_top_k_outside_the_range_is_refused_without_a_call(top_k):
+    provider, client = build()
+    with pytest.raises(ValueError, match="top_k"):
+        await provider.detect(["x"], DETECT_MODEL, top_k)
+    assert client.detect_calls == []
+
+
+@pytest.mark.parametrize("exc", [
+    gexc.InvalidArgument("m"), gexc.FailedPrecondition("m"), ValueError("m"), UnicodeEncodeError("utf-8", "x", 0, 1, "m"),
+])
+async def test_detect_bad_request_classes_are_not_retried(exc, sleeps):
+    provider, client = build()
+    client.detect_script = [exc]
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "bad_request" and len(client.detect_calls) == 1 and sleeps.delays == []
+
+
+async def test_detect_not_found_is_service_without_retry(sleeps):
+    provider, client = build()
+    client.detect_script = [gexc.NotFound("m")]
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "service" and "NotFound" in info.value.message
+    assert len(client.detect_calls) == 1 and sleeps.delays == []
+
+
+@pytest.mark.parametrize("exc", [gexc.PermissionDenied("m"), gexc.Unauthenticated("m"), auth_exc.RefreshError("m")])
+async def test_detect_auth_classes_are_not_retried(exc, sleeps):
+    provider, client = build()
+    client.detect_script = [exc]
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "auth" and len(client.detect_calls) == 1 and sleeps.delays == []
+
+
+async def test_detect_a_retryable_refresh_error_is_retried_then_service(sleeps):
+    provider, client = build()
+    client.detect_script = [auth_exc.RefreshError("m", retryable=True)] * 4
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "service" and len(client.detect_calls) == 4 and sleeps.delays == [0.5, 1.0, 2.0]
+
+
+@pytest.mark.parametrize("exc_class", [
+    gexc.ServiceUnavailable, gexc.DeadlineExceeded, gexc.InternalServerError, gexc.GatewayTimeout, gexc.Aborted, gexc.Unknown,
+])
+async def test_detect_transient_classes_are_retried_then_service(exc_class, sleeps):
+    provider, client = build()
+    client.detect_script = [exc_class("m")] * 4
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "service" and len(client.detect_calls) == 4 and sleeps.delays == [0.5, 1.0, 2.0]
+
+
+@pytest.mark.parametrize("exc", [ConnectionResetError("m"), TimeoutError("m"), auth_exc.TransportError("m"), gexc.RetryError("m", None)])
+async def test_detect_network_errors_are_retried_then_service(exc, sleeps):
+    provider, client = build()
+    client.detect_script = [exc] * 4
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "service" and len(client.detect_calls) == 4
+
+
+@pytest.mark.parametrize("exc_class", [gexc.ResourceExhausted, gexc.TooManyRequests])
+async def test_detect_throttling_is_retried_then_quota(exc_class, sleeps):
+    provider, client = build()
+    client.detect_script = [exc_class("m")] * 4
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.kind == "quota" and len(client.detect_calls) == 4 and sleeps.delays == [0.5, 1.0, 2.0]
+
+
+async def test_detect_recovers_when_a_retry_succeeds_and_sends_the_same_request(sleeps):
+    provider, client = build()
+    client.detect_script = [gexc.ServiceUnavailable("m"), gexc.ResourceExhausted("m")]
+    out = await provider.detect(["x"], DETECT_MODEL, 1)
+    assert out[0][0].language == "kn" and len(client.detect_calls) == 3 and sleeps.delays == [0.5, 1.0]
+    assert client.detect_calls[0] == client.detect_calls[1] == client.detect_calls[2]
+
+
+async def test_detect_zero_retries_means_one_attempt_and_the_backoff_follows_the_setting(sleeps):
+    provider, client = build(GOOGLE_MAX_RETRIES=0)
+    client.detect_script = [gexc.ServiceUnavailable("m")]
+    with pytest.raises(ProviderError):
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert len(client.detect_calls) == 1 and sleeps.delays == []
+    provider, client = build(GOOGLE_MAX_RETRIES=2, PROVIDER_RETRY_BACKOFF_SECONDS=3.0)
+    client.detect_script = [gexc.ServiceUnavailable("m")] * 3
+    with pytest.raises(ProviderError):
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert sleeps.delays == [3.0, 6.0]
+
+
+async def test_detect_the_failure_of_a_later_text_fails_the_call(sleeps):
+    provider, client = build()
+    client.detect_script = [[("kn", 0.9)], gexc.InvalidArgument("m")]
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["a", "b"], DETECT_MODEL, 1)
+    assert info.value.kind == "bad_request"
+
+
+async def test_detect_unexpected_programming_errors_are_not_swallowed():
+    provider, client = build()
+    client.detect_script = [KeyError("bug")]
+    with pytest.raises(KeyError):
+        await provider.detect(["x"], DETECT_MODEL, 1)
+
+
+async def test_detect_error_messages_and_logs_have_no_text(caplog, sleeps):
+    caplog.set_level("DEBUG", logger=google_module.log.name)
+    provider, client = build()
+    client.detect_script = [gexc.ServiceUnavailable(SECRET_TEXT)] * 4
+    with pytest.raises(ProviderError) as info:
+        await provider.detect([SECRET_TEXT], DETECT_MODEL, 1)
+    assert SECRET_TEXT not in info.value.message and SECRET_TEXT not in caplog.text
+    assert [record.getMessage() for record in caplog.records] == [
+        "google detect will retry", "google detect will retry", "google detect will retry", "google detect failed"]
+    assert caplog.records[-1].reason == "ServiceUnavailable" and caplog.records[-1].attempts == 4
+
+
+async def test_the_translate_log_messages_and_error_message_are_unchanged(caplog, sleeps):
+    caplog.set_level("DEBUG", logger=google_module.log.name)
+    provider, _ = build(FakeClient(script=[gexc.ServiceUnavailable("m")] * 4))
+    with pytest.raises(ProviderError) as info:
+        await provider.translate(["x"], "kn", "en", "general/nmt")
+    assert info.value.message == "Google translation failed (ServiceUnavailable)"
+    assert [record.getMessage() for record in caplog.records] == [
+        "google translate will retry", "google translate will retry", "google translate will retry", "google translate failed"]
+    assert (caplog.records[0].reason, caplog.records[0].attempt, caplog.records[0].delay_seconds) == ("ServiceUnavailable", 1, 0.5)
+
+
+async def test_detect_error_message_says_detection():
+    provider, client = build()
+    client.detect_script = [gexc.InvalidArgument("m")]
+    with pytest.raises(ProviderError) as info:
+        await provider.detect(["x"], DETECT_MODEL, 1)
+    assert info.value.message == "Google detection failed (InvalidArgument)"
+
+
+def test_google_detects_but_cannot_transliterate_and_translate_in_one_call():
+    provider, _ = build()
+    assert isinstance(provider, Detector) and isinstance(provider, Provider)
+    assert not isinstance(provider, TransliterateTranslator)
+    assert not hasattr(provider, "transliterate_translate")

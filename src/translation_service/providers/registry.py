@@ -5,7 +5,7 @@ from typing import Any
 
 from translation_service.config import Settings
 from translation_service.errors import ProviderError
-from translation_service.providers.base import Provider, Task
+from translation_service.providers.base import Detector, Provider, Task, TransliterateTranslator
 from translation_service.providers.bhashini import BhashiniProvider
 from translation_service.providers.languages import languages_of
 
@@ -24,7 +24,9 @@ class ProviderRegistry:
 
     def describe(self) -> list[dict[str, Any]]:
         """What each enabled provider offers, as plain dicts: its name and, per task ('translation', 'transliteration') that has
-        at least one allowed model, the models with their language codes (None when the provider does not list them)."""
+        at least one allowed model, the models with their language codes (None when the provider does not list them). 'detection' is
+        listed the same way for a provider that detects languages (its models have no language list). `transliterate_translate` says
+        whether the provider can do Romanized text to another language in one call and has a model of each task for it."""
         described: list[dict[str, Any]] = []
         for name, provider in self._providers.items():
             tasks: dict[str, list[dict[str, Any]]] = {}
@@ -33,7 +35,10 @@ class ProviderRegistry:
                 if len(models) == 0:
                     continue
                 tasks[task.models_key] = [{"model": model, "languages": _languages(provider, task, model)} for model in models]
-            described.append({"name": name, "tasks": tasks})
+            if isinstance(provider, Detector) and len(provider.detection_models()) > 0:
+                tasks["detection"] = [{"model": model, "languages": None} for model in provider.detection_models()]
+            combined = (isinstance(provider, TransliterateTranslator) and "translation" in tasks and "transliteration" in tasks)
+            described.append({"name": name, "tasks": tasks, "transliterate_translate": combined})
         return described
 
     async def aclose(self) -> None:
