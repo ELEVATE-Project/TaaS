@@ -45,7 +45,8 @@ What Google can and cannot do here:
 
 Remove `google` from `ALLOWED_PROVIDERS`, and clear (or point at another provider) every default that names it
 (`DEFAULT_TRANSLATION_*`, `DEFAULT_TRANSLITERATION_*`, `DEFAULT_DETECTION_*`) in the same change, then restart: the service refuses to start while a default names a provider that
-is not allowed. Requests that name Google then get a 422 ("provider 'google' is not enabled").
+is not allowed. It also refuses to start with an empty `ALLOWED_PROVIDERS`, so if `google` was the only provider, name another one first (for example
+`bhashini`) and set the credentials it needs (`BHASHINI_TOKEN`) before the restart. Requests that name Google then get a 422 ("provider 'google' is not enabled").
 
 ## Open items that only a live check can close
 

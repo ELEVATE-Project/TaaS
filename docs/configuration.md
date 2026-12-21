@@ -19,8 +19,10 @@ With Docker Compose, put the variables in your shell or in a `.env` file next to
 service with its default, so you only set what you want to change.
 
 **One exception: `DATABASE_URL`.** Compose ignores a `DATABASE_URL` in your shell or `.env`. It builds the URL from `POSTGRES_USER`, `POSTGRES_PASSWORD`
-and `POSTGRES_DB` for the bundled `db` container and gives that URL to both the `app` and the `migrate` services. To use an external database
-instead, put the URL in a `docker-compose.override.yml` for **both** services, or the migration will run against the bundled database:
+and `POSTGRES_DB` for the bundled `db` container and gives that URL to the `app`, `migrate` and `admin` services. To use an external database
+instead, put the URL in a `docker-compose.override.yml` for **all three** services. If `migrate` is left out, the migration runs against the bundled
+database. If `admin` (the `tools` profile, used for tenants and tokens) is left out, the tenants and tokens you create go into the bundled database and
+the app never sees them:
 
 ```yaml
 services:
@@ -28,6 +30,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://taas:<password>@db.example.internal:5432/taas
   migrate:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://taas:<password>@db.example.internal:5432/taas
+  admin:
     environment:
       DATABASE_URL: postgresql+asyncpg://taas:<password>@db.example.internal:5432/taas
 ```
