@@ -222,7 +222,7 @@ def test_google_is_not_checked_when_google_is_not_allowed():
 
 
 # ---------------------------------------------------------------- defaults
-@pytest.mark.parametrize("task", ["TRANSLATION", "TRANSLITERATION"])
+@pytest.mark.parametrize("task", ["TRANSLATION", "TRANSLITERATION", "DETECTION"])
 def test_a_default_provider_without_a_model_is_refused_and_so_is_a_model_without_a_provider(task):
     assert f"DEFAULT_{task}_PROVIDER" in refused(**{f"DEFAULT_{task}_PROVIDER": "bhashini"})
     assert f"DEFAULT_{task}_MODEL" in refused(**{f"DEFAULT_{task}_MODEL": "m1"})
@@ -251,6 +251,69 @@ def test_valid_defaults_are_returned_by_default_for():
     settings = build(DEFAULT_TRANSLATION_PROVIDER=" bhashini ", DEFAULT_TRANSLATION_MODEL=" bhashini/bodhan/Indic-trans-v4 ")
     assert settings.default_for("translation") == ("bhashini", "bhashini/bodhan/Indic-trans-v4")
     assert settings.default_for("transliteration") is None
+
+
+# ---------------------------------------------------------------- detection settings
+def test_the_detection_models_have_documented_defaults_with_the_recommended_one_first_the_iiit_h_model():
+    settings = build()
+    assert settings.bhashini_detection_models == (
+        "bhashini/iiiith/indic-lang-detection-all", "bhashini/indic-lang-detection-all", "bhashini/indic/tld")
+    assert settings.google_detection_models == ("language-detection/default",)
+    assert settings.default_for("detection") is None
+
+
+def test_the_detection_models_are_read_from_the_environment_style_settings_and_parsed_like_the_other_lists():
+    settings = build(BHASHINI_DETECTION_MODELS=" a/one, b/two ,a/one,,", GOOGLE_DETECTION_MODELS="g/one , g/two")
+    assert settings.bhashini_detection_models == ("a/one", "b/two")
+    assert settings.google_detection_models == ("g/one", "g/two")
+    assert build(BHASHINI_DETECTION_MODELS="").bhashini_detection_models == ()      # an empty list switches detection off
+
+
+def test_models_for_knows_the_detection_task_of_each_provider():
+    settings = build(BHASHINI_DETECTION_MODELS="a/one", GOOGLE_DETECTION_MODELS="g/one")
+    assert settings.models_for("bhashini", "detection") == ("a/one",)
+    assert settings.models_for("google", "detection") == ("g/one",)
+    assert settings.models_for("bhashini", "translation") == settings.bhashini_translation_models
+    assert settings.models_for("unknown", "detection") == ()
+    assert settings.models_for("bhashini", "nonsense") == ()
+
+
+def test_the_detection_default_is_returned_trimmed_and_does_not_touch_the_other_defaults():
+    settings = build(DEFAULT_DETECTION_PROVIDER=" bhashini ", DEFAULT_DETECTION_MODEL=" bhashini/indic-lang-detection-all ")
+    assert settings.default_for("detection") == ("bhashini", "bhashini/indic-lang-detection-all")
+    assert settings.default_for("translation") is None and settings.default_for("transliteration") is None
+
+
+def test_a_detection_default_must_be_a_detection_model_of_the_provider():
+    assert "DEFAULT_DETECTION_MODEL" in refused(DEFAULT_DETECTION_PROVIDER="bhashini", DEFAULT_DETECTION_MODEL="not-a-model")
+    # a translation model is not a detection model
+    assert "DEFAULT_DETECTION_MODEL" in refused(
+        DEFAULT_DETECTION_PROVIDER="bhashini", DEFAULT_DETECTION_MODEL="bhashini/bodhan/Indic-trans-v4")
+    # the list can be narrowed, and then the old default is refused
+    assert "DEFAULT_DETECTION_MODEL" in refused(
+        BHASHINI_DETECTION_MODELS="bhashini/indic/tld", DEFAULT_DETECTION_PROVIDER="bhashini",
+        DEFAULT_DETECTION_MODEL="bhashini/indic-lang-detection-all")
+    build(BHASHINI_DETECTION_MODELS="bhashini/indic/tld", DEFAULT_DETECTION_PROVIDER="bhashini",
+          DEFAULT_DETECTION_MODEL="bhashini/indic/tld")
+
+
+def test_a_detection_default_must_name_an_allowed_provider_and_is_fine_once_it_is_allowed(key_file):
+    overrides = {"DEFAULT_DETECTION_PROVIDER": "google", "DEFAULT_DETECTION_MODEL": "language-detection/default"}
+    message = refused(**overrides)
+    assert "DEFAULT_DETECTION_PROVIDER" in message and "ALLOWED_PROVIDERS" in message
+    assert build(**google_settings(key_file, **overrides)).default_for("detection") == ("google", "language-detection/default")
+
+
+def test_the_google_detection_default_must_be_in_the_google_detection_list(key_file):
+    message = refused(**google_settings(key_file, DEFAULT_DETECTION_PROVIDER="google", DEFAULT_DETECTION_MODEL="language-detection/v2"))
+    assert "DEFAULT_DETECTION_MODEL" in message
+    build(**google_settings(key_file, GOOGLE_DETECTION_MODELS="language-detection/v2", DEFAULT_DETECTION_PROVIDER="google",
+                            DEFAULT_DETECTION_MODEL="language-detection/v2"))
+
+
+def test_empty_detection_model_lists_do_not_stop_a_deployment_that_has_translation_models(key_file):
+    assert build(BHASHINI_DETECTION_MODELS="").allowed_providers == ("bhashini",)
+    assert build(**google_settings(key_file, GOOGLE_DETECTION_MODELS="")).allowed_providers == ("bhashini", "google")
 
 
 # ---------------------------------------------------------------- helpers and secrets
@@ -289,3 +352,12 @@ def test_a_failing_configuration_never_prints_the_token(overrides):
 
 def test_the_token_is_not_in_the_repr_of_valid_settings():
     assert "secret-token-value" not in repr(build(BHASHINI_TOKEN="secret-token-value"))
+
+
+@pytest.mark.parametrize("task", ["TRANSLATION", "TRANSLITERATION", "DETECTION"])
+def test_a_default_that_is_refused_does_not_echo_its_value(task):
+    """The message names the variable and the reason; the supplied provider or model never appears in it."""
+    message = refused(**{f"DEFAULT_{task}_PROVIDER": "bhashini", f"DEFAULT_{task}_MODEL": "secret-looking-model-name"})
+    assert f"DEFAULT_{task}_MODEL" in message and "secret-looking-model-name" not in message
+    message = refused(**{f"DEFAULT_{task}_PROVIDER": "not-enabled-provider-name", f"DEFAULT_{task}_MODEL": "m"})
+    assert f"DEFAULT_{task}_PROVIDER" in message and "not-enabled-provider-name" not in message

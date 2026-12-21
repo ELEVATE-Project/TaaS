@@ -30,6 +30,7 @@ from translation_service.schemas import (
     TaskResponse,
     TranslateRequest,
     TransliterateRequest,
+    TransliterateTranslateRequest,
     Usage,
 )
 from translation_service.tracing import RequestSummary, summary_of
@@ -46,12 +47,14 @@ class ModelInfo(StrictModel):
 
 class ProviderInfo(StrictModel):
     name: str
-    tasks: dict[str, list[ModelInfo]]           # 'translation' / 'transliteration' -> the allowed models
+    tasks: dict[str, list[ModelInfo]]           # 'translation' / 'transliteration' / 'detection' -> the allowed models
+    transliterate_translate: bool = False       # can serve POST /v1/transliterate-translate
 
 
 class Defaults(StrictModel):
     translation: ProviderSelection | None = None
     transliteration: ProviderSelection | None = None
+    detection: ProviderSelection | None = None
 
 
 class Limits(StrictModel):
@@ -70,6 +73,11 @@ class ProvidersResponse(StrictModel):
 # ------------------------------------------------------------------------------------------------------------------- helpers
 def _default_selection(settings: Settings, task: Task) -> ProviderSelection | None:
     default = settings.default_for(task.models_key)
+    return None if default is None else ProviderSelection(provider=default[0], model=default[1])
+
+
+def _default_detection(settings: Settings) -> ProviderSelection | None:
+    default = settings.default_for("detection")
     return None if default is None else ProviderSelection(provider=default[0], model=default[1])
 
 
@@ -119,8 +127,8 @@ def _item_result(outcome: ItemOutcome) -> ItemResult:
     return ItemResult(id=outcome.id, status="failed" if outcome.status == "failed" else "ok", text=outcome.text, error=outcome.error)
 
 
-async def _apply_glossary(request: Request, auth: AuthContext, body: TranslateRequest, outcomes: list[ItemOutcome],
-                          results: list[ItemResult]) -> GlossaryReport:
+async def _apply_glossary(request: Request, auth: AuthContext, body: TranslateRequest | TransliterateTranslateRequest,
+                          outcomes: list[ItemOutcome], results: list[ItemResult]) -> GlossaryReport:
     """Hands the items that translated to the glossary once and merges its answer into their results. Failed items are not sent."""
     sources = {item.id: item.text for item in body.items}
     inputs = [GlossaryInput(id=o.id, source_text=sources[o.id], output_text=o.text) for o in outcomes
@@ -203,7 +211,8 @@ async def providers(request: Request) -> ProvidersResponse:
     return ProvidersResponse(
         providers=[ProviderInfo(**described) for described in registry.describe()],
         defaults=Defaults(translation=_default_selection(settings, Task.TRANSLATE),
-                          transliteration=_default_selection(settings, Task.TRANSLITERATE)),
+                          transliteration=_default_selection(settings, Task.TRANSLITERATE),
+                          detection=_default_detection(settings)),
         limits=Limits(max_items_per_request=settings.MAX_ITEMS_PER_REQUEST, max_text_chars=settings.MAX_TEXT_CHARS,
                       max_request_bytes=settings.MAX_REQUEST_BYTES, enable_compare=settings.ENABLE_COMPARE),
     )

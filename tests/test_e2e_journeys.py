@@ -100,6 +100,8 @@ async def test_every_protected_route_refuses_without_credentials_and_with_the_wr
         routes = [
             ("POST", "/v1/translate", {"source_language": "kn", "items": [{"id": "a", "text": "x"}]}),
             ("POST", "/v1/transliterate", {"source_language": "kn", "items": [{"id": "a", "text": "x"}]}),
+            ("POST", "/v1/transliterate-translate", {"source_language": "kn", "items": [{"id": "a", "text": "x"}]}),
+            ("POST", "/v1/detect-language", {"items": [{"id": "a", "text": "x"}]}),
             ("POST", "/v1/compare", {"task": "translate", "source_language": "kn", "items": [{"id": "a", "text": "x"}], "targets": []}),
             ("GET", "/v1/providers", None),
             ("GET", "/v1/requests/req_x", None),
@@ -239,7 +241,8 @@ async def test_defaults_come_from_the_settings_and_the_request_can_override_them
             DEFAULT_TRANSLITERATION_PROVIDER="bhashini", DEFAULT_TRANSLITERATION_MODEL=TRANSLITERATE_MODEL) as env:
         listing = (await env.get("/v1/providers")).json()
         assert listing["defaults"] == {"translation": {"provider": "bhashini", "model": NMT_MODEL},
-                                       "transliteration": {"provider": "bhashini", "model": TRANSLITERATE_MODEL}}
+                                       "transliteration": {"provider": "bhashini", "model": TRANSLITERATE_MODEL},
+                                       "detection": None}
         no_choice = await env.translate("x", provider=None)
         assert (no_choice.json()["provider"], no_choice.json()["model"]) == ("bhashini", NMT_MODEL)
         assert service_id_of(env.bhashini.requests[-1]) == NMT_MODEL
@@ -256,7 +259,7 @@ async def test_defaults_come_from_the_settings_and_the_request_can_override_them
 async def test_without_defaults_the_request_must_choose_and_half_a_choice_is_refused(pg):
     async with await Env.start(pg) as env:
         listing = (await env.get("/v1/providers")).json()
-        assert listing["defaults"] == {"translation": None, "transliteration": None}
+        assert listing["defaults"] == {"translation": None, "transliteration": None, "detection": None}
         none = await env.translate("x", provider=None)
         assert none.status_code == 422 and "provider and model are required" in none.json()["detail"]
         one_item = [{"id": "a", "text": "x"}]

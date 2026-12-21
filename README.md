@@ -1,227 +1,170 @@
-# translation-service
+<p align="center">
+  <img src="docs/assets/elevate-logo.png" alt="ELEVATE - Education Leadership Platform by ShikshaLokam" width="320">
+</p>
 
-Translation as a Service (TaaS): one HTTP API that translates and transliterates Indian-language text through Bhashini and Google
-Cloud Translation. Callers (for example analytics-service) send a list of texts with a provider and a model and get back one result per
-text, with partial failures reported per item. The service adds what the providers do not have: tenant authentication, a glossary of
-corrections for Bhashini that is exported in Bhashini's template format, structured logs and a request log that make every call
-traceable, and size and rate limits. It never stores request text.
+# TaaS: Translation as a Service
 
-## Architecture
+TaaS is a small FastAPI service that translates and transliterates Indian-language text, translates Romanized text in one call, and guesses
+the language of a text, through [Bhashini](https://bhashini.gov.in/). A calling
+service sends a list of texts with a provider and a model and gets back one result per text, with failures reported per item. TaaS adds what the
+providers do not have: tenant authentication, a glossary of corrections for words a model translates wrongly, structured logs and request records
+that make every call traceable, and size and rate limits. It never stores request text. A Google Cloud Translation adapter is implemented but
+switched off.
 
+**Documentation: <https://elevate-project.github.io/TaaS/>**
+
+> **Language detection is not stable.** `POST /v1/detect-language` is a guess, and the available models disagree with each other (a Hindi text,
+> Romanized Kannada and a short English sentence were each called something else by at least one of the three Bhashini models, some with a
+> confidence above 0.9). Do not act on one answer alone: a low `confidence` is a reason to check, but a high one is not proof; the `script` is the
+> most dependable part, and the language inside Latin script the weakest. Send what matters to a person. On 289 real answers the models differed a lot: IIIT-H was best on native scripts, `tld` called almost all Romanized text English. Details: [Providers and models](https://elevate-project.github.io/TaaS/providers/#measured-on-real-answers).
+
+## Features
+
+- `POST /v1/translate` and `POST /v1/transliterate` for lists of texts; provider and model are chosen per request.
+- `POST /v1/transliterate-translate` for Romanized text (an Indian language in Latin letters, `nanage shikshaka aagabeku`): it is spelled in the
+  language's own script and translated in one provider call, and the answer has both.
+- `POST /v1/detect-language` guesses the language and script of each text, with a confidence and up to five guesses (usually one). **Caution: detection is
+  not reliable enough to act on alone, and a high confidence is no proof; see the note above.**
+- Partial results: a bad or failing text is marked `failed` and does not fail the batch.
+- Tenants and calling services with hashed bearer tokens; a service acts only for the tenants it is granted.
+- A glossary per tenant that flags or fixes known wrong translations, and exports in the Bhashini glossary template (xlsx, csv, json).
+- A request id on every response, your own trace id on every log line, and a metadata record (never text) of each call.
+- Limits on items, text length and body size, a per-service rate limit, a request timeout and retries with backoff.
+- An optional compare endpoint to check several models side by side.
+
+## Quick start
+
+You need Docker with Compose and a Bhashini (Dhruva) API token.
+
+```bash
+git clone https://github.com/ELEVATE-Project/TaaS.git
+cd TaaS
+export BHASHINI_TOKEN=<your-bhashini-token>
+docker compose up --build
 ```
-  analytics-service  --HTTPS-->  translation-service (FastAPI)  --+--> Bhashini (Dhruva pipeline)
-  other callers                    |                              +--> Google Cloud Translation v3
-                                   +--> Postgres (tenants, tokens, glossary, request log)
+
+This builds the image from source and starts Postgres, creates the tables and starts the service on <http://localhost:8000>. In a second terminal,
+create a tenant and a calling service (the token is printed once). Compose stops without `BHASHINI_TOKEN`, even for these admin commands, so
+export it again in this terminal (or put it in a `.env` file next to `docker-compose.yml`):
+
+```bash
+export BHASHINI_TOKEN=<your-bhashini-token>
+docker compose --profile tools run --rm admin create-tenant --id demo --name "Demo programme"
+docker compose --profile tools run --rm admin create-service --name survey-analysis --tenant demo
 ```
 
-A request passes through two middlewares (request context and logging, then the body size limit), the route, authentication
-(`Authorization` and `X-Tenant-Id`, followed by the per-service rate limit), the provider registry and the glossary. One summary line is
-logged per request, and a metadata row is written to `request_log` for every call that got past authentication, including one refused with
-429 by the per-service rate limit (a request rejected before that, with 400, 401, 403, 413 or the 429 of the shared unauthenticated window, is
-in the log lines only).
+Make a first call:
 
-## Quick start: local
-
-Needs Python 3.10 or newer and a Postgres. The compose file gives you one on `127.0.0.1:5433`.
-
+```bash
+curl -s http://localhost:8000/v1/translate \
+  -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
+  -d '{"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "source_language": "hi", "target_language": "en",
+       "items": [{"id": "answer-1", "text": "मुझे पढ़ना पसंद है"}]}'
 ```
+
+```json
+{"request_id": "req_01...", "provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "source_language": "hi", "target_language": "en",
+ "results": [{"id": "answer-1", "status": "ok", "text": "I like to study", "corrected": false, "glossary": []}],
+ "usage": {"items": 1, "chars": 18, "failed": 0}, "glossary": {"applied": 0, "flagged": 0}}
+```
+
+Romanized text, an Indian language written in Latin letters, is spelled in its own script and translated in one call, and the answer has both:
+
+```bash
+curl -s http://localhost:8000/v1/transliterate-translate \
+  -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
+  -d '{"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+       "source_language": "kn", "target_language": "en", "items": [{"id": "answer-2", "text": "nanage shikshaka aagabeku"}]}'
+```
+
+```json
+{"results": [{"id": "answer-2", "status": "ok", "text": "I want to be a teacher.", "transliterated_text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು", "corrected": false, "glossary": []}], "...": "..."}
+```
+
+Guessing a language (read the caution in the note at the top first):
+
+```bash
+curl -s http://localhost:8000/v1/detect-language \
+  -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
+  -d '{"provider": "bhashini", "model": "bhashini/iiiith/indic-lang-detection-all", "top_k": 1,
+       "items": [{"id": "answer-3", "text": "nanage shikshaka aagabeku"}]}'
+```
+
+```json
+{"results": [{"id": "answer-3", "status": "ok", "predictions": [{"language": "unknown", "script": "Latn", "confidence": 0.86}]}], "...": "..."}
+```
+
+The values show the shape of the answer, not a measurement; `unknown` is the model saying it does not recognise the language, which is common for Romanized text.
+
+To build the image on its own, run `docker build -t taas .`. TaaS is not published as a ready-made image. The
+[Getting started](https://elevate-project.github.io/TaaS/getting-started/) page also covers running without Docker Compose.
+
+## Configuration
+
+Every setting is an environment variable (or a line in `.env`), checked at startup. [`.env.example`](.env.example) lists them all. The ones most
+people change:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DATABASE_URL` | none, required | Postgres URL, `postgresql+asyncpg://user:password@host:5432/database` |
+| `BHASHINI_TOKEN` | none, required | Your Bhashini API token (secret) |
+| `ALLOWED_PROVIDERS` | `bhashini` | Providers a request may use (`bhashini`, `google`) |
+| `DEFAULT_TRANSLATION_PROVIDER`, `DEFAULT_TRANSLATION_MODEL` | empty | Used when a request names no provider and model |
+| `DEFAULT_DETECTION_PROVIDER`, `DEFAULT_DETECTION_MODEL` | empty | The same for `/v1/detect-language`; empty means callers must name a provider and model |
+| `MAX_ITEMS_PER_REQUEST` | `200` | Most items in one request |
+| `MAX_TEXT_CHARS` | `5000` | Longest text; a longer one fails as an item |
+| `REQUEST_TIMEOUT_SECONDS` | `120.0` | Time allowed for a whole request |
+| `RATE_LIMIT_PER_MINUTE` | `0` (off) | Requests per minute per calling service |
+| `ENABLE_COMPARE` | `false` | Switches on `POST /v1/compare` |
+| `ENV`, `LOG_LEVEL`, `LOG_FORMAT` | `local`, `INFO`, `json` | Deployment kind and logging (`prod` removes `/docs` and refuses payload logging) |
+
+The full reference, with types and secrets, is in the [Configuration](https://elevate-project.github.io/TaaS/configuration/) page.
+
+## API
+
+Every `/v1` call needs `Authorization: Bearer <token>` and `X-Tenant-Id: <tenant>`. Errors are `{"detail": "..."}`. Details and examples for each endpoint:
+[API guide](https://elevate-project.github.io/TaaS/api/) and [API reference](https://elevate-project.github.io/TaaS/api/reference/).
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/v1/translate` | Translate a list of texts |
+| POST | `/v1/transliterate` | Transliterate a list of texts |
+| POST | `/v1/transliterate-translate` | Translate Romanized text: spell it in the language's own script, then translate, in one call |
+| POST | `/v1/detect-language` | Guess the language of each text (a guess: see the note at the top) |
+| GET | `/v1/providers` | Providers, models, languages, defaults and limits |
+| POST | `/v1/compare` | Compare models side by side (off unless `ENABLE_COMPARE`) |
+| POST, GET | `/v1/glossary/entries` | Create or list glossary entries |
+| GET, PATCH, DELETE | `/v1/glossary/entries/{id}` | Read, change or delete an entry |
+| GET | `/v1/glossary/export` | Export entries as xlsx, csv or json |
+| POST | `/v1/glossary/export/confirm` | Mark an export as sent |
+| GET | `/v1/requests/{request_id}` | Metadata of one earlier call |
+| GET | `/health`, `/ready` | Liveness and readiness (no authentication) |
+
+## Development
+
+Python 3.10 or newer.
+
+```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env                 # then put your Bhashini token into BHASHINI_TOKEN
-docker compose up -d db
+cp .env.example .env                       # put your Bhashini token into BHASHINI_TOKEN
+docker compose up -d db                    # Postgres on 127.0.0.1:5433
 alembic upgrade head
 uvicorn translation_service.main:create_app --factory --reload
 ```
 
-The service is on http://localhost:8000. `alembic` and the scripts read `DATABASE_URL` from the same `.env` file (the environment wins over it). Outside production (`ENV` is not `prod`) the interactive API description is on `/docs`, `/redoc`
-and `/openapi.json`, without authentication; in production those three paths do not exist.
-
-## Quick start: Docker
-
-```
-export BHASHINI_TOKEN=...            # from your shell; it has no default anywhere
-docker compose up --build
-```
-
-`docker compose` stops with a message when `BHASHINI_TOKEN` is not set (it checks the whole file, so every compose command needs it).
-This starts Postgres (named volume `taas-pgdata`), runs `alembic upgrade head` once (it gets `DATABASE_URL` only), and then starts the
-service on port 8000 (`PORT` changes it). Everything else has a safe local default and can be overridden through the host environment or a
-`.env` file. The image installs the dependency versions pinned in `constraints.txt`.
-
-Google is implemented but switched off and not verified against the real service (see `docs/enabling-google.md` for what is needed
-and how to switch it on). To use it, the key file must be inside the container: put it in `credentials/` (ignored by git and by the image build) and mount it
-with a `docker-compose.override.yml`:
-
-```yaml
-services:
-  app:
-    volumes:
-      - ./credentials/google-key.json:/run/secrets/google-key.json:ro
-```
-
-then set `ALLOWED_PROVIDERS=bhashini,google`, `GOOGLE_PROJECT_ID=...` and `GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-key.json`.
-The container user has uid 10001, so the file must be readable by it.
-
-## Create a tenant and a calling service
-
-There is no API for this: tokens are issued by someone with access to the database (`DATABASE_URL`).
-
-```
-python scripts/add_service.py create-tenant --id mitra --name "Mitra"
-python scripts/add_service.py create-service --name analytics-service --tenant mitra
-python scripts/add_service.py grant --service analytics-service --tenant katha
-python scripts/add_service.py revoke --service analytics-service --tenant katha
-python scripts/add_service.py rotate-token --service analytics-service
-python scripts/add_service.py list
-```
-
-With Docker, the `admin` service of the `tools` profile runs the script with only `DATABASE_URL` and no provider token:
-`docker compose --profile tools run --rm admin list` (compose still wants `BHASHINI_TOKEN` to be set to anything for this command, because it
-checks the whole file; the value is not passed on). A token (`svc_...`) is printed once when it is created or
-rotated; only its SHA-256 hash is stored. See `docs/runbook.md` for rotation.
-
-## Authentication
-
-Every `/v1` endpoint needs two headers (`/health` and `/ready` need none, and neither do `/docs`, `/redoc` and `/openapi.json`, which exist only
-when `ENV` is not `prod`):
-
-| Header | Meaning |
-|---|---|
-| `Authorization: Bearer svc_<token>` | names the calling service |
-| `X-Tenant-Id: <tenant slug>` | the tenant it acts for; must be granted to that service |
-
-Optional headers: `X-Request-ID` is a trace id of yours (1 to 200 printable ASCII characters), stored as `caller_trace_id` and logged
-(the response header `X-Request-ID` is always the service's own `req_...` id); `traceparent` is logged as a field.
-
-## Examples
-
-```
-export TAAS=http://localhost:8000
-export TOKEN=svc_...                 # from add_service.py
-```
-
-Translate (the provider and model are in the body; `options.glossary` is `off`, `flag` or `replace`):
-
-```
-curl -s $TAAS/v1/translate \
-  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra" -H "X-Request-ID: workflow-123" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "provider": "bhashini",
-    "model": "bhashini/bodhan/Indic-trans-v4",
-    "source_language": "kn",
-    "target_language": "en",
-    "items": [{"id": "sub-1:4", "text": "ವ್ಯವಸಾಯ"}],
-    "options": {"glossary": "replace"}
-  }'
-```
-
-The answer has one result per item, in `results`, each with the item `id`, a `status` (`ok`, `failed` or `needs_review`) and the `text`
-or an `error` (`kind`, `message`); plus `request_id`, `provider`, `model`, `usage` (`items`, `chars`, `failed`) and `glossary`.
-
-Transliterate (same shape, without `options`):
-
-```
-curl -s $TAAS/v1/transliterate \
-  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra" -H "Content-Type: application/json" \
-  -d '{"provider": "bhashini", "model": "ai4bharat/indicxlit--cpu-fsv2", "source_language": "en", "target_language": "kn",
-       "items": [{"id": "a", "text": "namaste"}]}'
-```
-
-What this deployment offers (providers, models, languages, limits):
-
-```
-curl -s $TAAS/v1/providers -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra"
-```
-
-Glossary: add an entry, export the ready entries in the Bhashini template format, then confirm the export once the file was sent:
-
-```
-curl -s $TAAS/v1/glossary/entries \
-  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra" -H "Content-Type: application/json" \
-  -d '{"english_term": "farming", "language": "kn", "native_term": "ವ್ಯವಸಾಯ", "also_ok": ["agriculture"], "wrong_english": ["business"]}'
-
-curl -s "$TAAS/v1/glossary/export?format=xlsx&status=ready" \
-  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra" -D headers.txt -o bhashini-glossary.xlsx   # the export id is in X-Export-Id
-
-curl -s $TAAS/v1/glossary/export/confirm \
-  -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra" -H "Content-Type: application/json" \
-  -d '{"export_id": "<the X-Export-Id value>"}'
-```
-
-What to send Bhashini's team, and what the glossary rules are: `docs/bhashini-glossary-message.md`. The glossary entries, their statuses and
-the export are described in the design (`docs/design-and-plan.md`, section 6).
-The status machine, every 409 case, the export id rule and the matching limits are in [docs/glossary.md](docs/glossary.md). The message to send to the Bhashini team about the glossary is in [docs/bhashini-glossary-message.md](docs/bhashini-glossary-message.md).
-A `409` from the glossary API means the entry already exists (it names the other entry), an entry's status cannot change that way (for
-example it can only become `sent` through the export confirmation), a term of an entry that is already `ready`, `sent` or `accepted`
-cannot be edited, or an entry that is not a draft or rejected one cannot be deleted.
-
-What happened to one call (metadata only; your own tenant's requests):
-
-```
-curl -s $TAAS/v1/requests/req_01J... -H "Authorization: Bearer $TOKEN" -H "X-Tenant-Id: mitra"
-```
-
-Probes (no authentication): `GET /health` (the process is up) and `GET /ready` (the database is reachable and migrated, and a provider is
-configured).
-
-## Errors
-
-Whole-request problems are HTTP errors with `{"detail": "..."}`. Problems with one text come back inside a `200` response, as
-`status: "failed"` with an `error.kind`.
-
-| Status | When | Detail |
-|---|---|---|
-| 400 | no `X-Tenant-Id` | `Missing X-Tenant-Id header.` |
-| 401 | no or malformed `Authorization` header | `Missing or malformed Authorization header.` |
-| 401 | unknown token, or the service is inactive | `Invalid bearer token.` |
-| 403 | tenant unknown, inactive or not granted to this service | `Service is not authorised to act on behalf of tenant '<id>'.` |
-| 404 | unknown id (request log, glossary), or one that belongs to another tenant | names what was not found |
-| 409 | glossary conflict: duplicate entry, a status change that is not allowed, editing the terms of an entry past `draft`/`rejected`, deleting an entry that is not `draft` or `rejected` | says which |
-| 413 | body larger than `MAX_REQUEST_BYTES` (checked before authentication, on every path) | `Request body too large.` |
-| 422 | invalid body, unknown provider or model, a language pair the model does not support (for the whole request, before any provider call) | either a list `[{loc, msg, type}]` for an invalid body (the offending input is never echoed back) or one message string |
-| 429 | more than `RATE_LIMIT_PER_MINUTE` requests in a minute from one calling service, counted after it authenticates (`Retry-After` header); also a shared window of 10 times that for requests whose `Authorization` header is not `Bearer svc_...` | `Rate limit exceeded.` |
-| 500 | unexpected error (the message never contains request text) | `Internal server error.` |
-| 502 | a provider failed for the whole call after its retries | a safe message |
-| 503 | no provider available for the request; the database cannot be reached (`Database unavailable.`); also `/ready` when not ready | a safe message |
-
-Item error kinds: `bad_request` (that text is not accepted, for example it is too long; retrying is futile), `service` (provider failure
-after retries), `auth` (the provider rejected our credentials), `quota` (the provider's rate limit or quota).
-
-`GET /v1/requests/{id}` answers 404 for an id that is not 1 to 64 letters, digits, `_` or `-`, like an unknown id.
-
-Every response the application produces, including errors, has an `X-Request-ID` header. Protocol errors that uvicorn rejects itself (an
-invalid `Content-Length`, for example) do not reach the application and have none.
-
-## Configuration
-
-Every setting is an environment variable, validated at startup. `.env.example` lists them all with their defaults and marks the secrets;
-`docs/configuration.md` explains each one.
-
-## Operations
-
-`docs/runbook.md`: start, migrate, rotate a token, read the logs by request id, purge the request log, what happens when a provider is down,
-adding a provider.
-
-```
-translation-service purge-request-log [--days N]        # delete request_log rows older than the retention period
-translation-service export-openapi docs/openapi.json    # write the API description (add --check to fail when it is stale)
-```
-
-## Tests
-
-```
-pytest                                 # everything that needs no database
+```bash
+pytest                                     # everything that needs no database
 export TAAS_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/postgres
-pytest                                 # plus the Postgres tests
+pytest                                     # plus the Postgres tests
 ruff check src tests scripts
+translation-service export-openapi docs/openapi.json            # regenerate the API description
+translation-service export-openapi docs/openapi.json --check    # fail when it is out of date
 ```
 
-The Postgres tests create their own scratch database inside that server for each test and drop it afterwards; point the variable at a
-server where creating databases is harmless. No test calls a real provider: they use fake transports and synthetic texts.
-CI (`.github/workflows/ci.yml`) runs lint, the tests on Python 3.10 and 3.12 against a Postgres container, the check that
-`docs/openapi.json` is current, and a Docker build. `constraints.txt` (from `pip freeze` of the Python 3.12 development environment) pins
-the dependency versions of the image and of the 3.12 CI jobs; the 3.10 job resolves its own.
+The Postgres tests create and drop their own scratch databases in that server, so point the variable at a server where that is harmless. No test
+calls a real provider: they use fake transports and invented texts. CI (`.github/workflows/ci.yml`) runs lint, the tests on Python 3.10 and 3.12,
+the OpenAPI check and a Docker build.
 
 ## Repository layout
 
@@ -230,45 +173,30 @@ src/translation_service/
   main.py            create_app(): settings, middleware, routers
   config.py          Settings: every environment variable, validated at startup
   auth.py            bearer token -> calling service -> tenant
-  schemas.py         request and response models of translate and transliterate
+  schemas.py         request and response models of translate, transliterate, transliterate-translate and detect-language
   core.py            runs a task on a provider for a list of items, with partial failures
   errors.py          error kinds and HTTP errors
   log.py             structured logging and redaction
-  tracing.py         request id, caller trace id, per-request summary line
+  tracing.py         request id, caller trace id, per-request summary
   limits.py          body size and rate limits
   request_log.py     the request_log table: write a row, purge old rows
   cli.py             translation-service command (purge-request-log, export-openapi)
-  api/               routes: translate, compare, glossary, health, requests
+  api/               routes: translate, transliterate-translate, detect, compare, glossary, health, requests
   providers/         the Provider interface, the registry, Bhashini, Google, language tables
   glossary/          entries, matching, rules, export in the Bhashini template format
   db/                models, sessions, Alembic migrations
 scripts/             add_service.py (tenants, services, tokens), seed_glossary.py
 tests/               pytest suite
-docs/                configuration.md, runbook.md
+docs/                the documentation site (Markdown, built with MkDocs); openapi.json is generated
 Dockerfile  docker-compose.yml  alembic.ini  .env.example  constraints.txt
 ```
 
-## Security notes
+## Contributing
 
-- Request texts, tokens, the Authorization header, provider error bodies and Google credentials are never written to a log or to the
-  database. Log fields with sensitive names are redacted before output, and a test sends a marker text through the service and asserts it
-  never appears in the logs.
-- Tokens are stored as SHA-256 hashes and shown once. The rate limiter never sees a token: it counts by service id after authentication.
-- `LOG_PAYLOADS=true` writes texts to the logs; it is for developer machines with synthetic data and the service refuses it when `ENV=prod`.
-- Secrets live in the environment of the process (`DATABASE_URL`, `BHASHINI_TOKEN`, the path of the Google key file). Keep them out of the
-  repository; `.env` is ignored by git and by the Docker build.
-- The container runs as an unprivileged user. Run the service behind TLS (a load balancer or reverse proxy): it speaks plain HTTP.
-- The rate limiter counts per process; it protects against a runaway caller, it is not a quota system. It counts per calling service after
-  authentication, so nothing an attacker chooses becomes a key; requests whose header is not `Bearer svc_...` share one coarse window
-  (`src/translation_service/limits.py` explains the design).
-- The API description (`/docs`, `/redoc`, `/openapi.json`) is served only when `ENV` is not `prod`.
+Issues and pull requests are welcome at <https://github.com/ELEVATE-Project/TaaS>. Run the tests and `ruff check` before you open a pull request, and
+use only invented text in tests and examples. If you change an endpoint, regenerate `docs/openapi.json`; if you add a setting, add it to
+`.env.example`, `docker-compose.yml` and `docs/configuration.md` (a test checks that they agree).
 
-## Things to know in production
+## Licence
 
-- Work that a client abandons by disconnecting is not cancelled: provider calls already started run to completion, bounded by
-  `REQUEST_TIMEOUT_SECONDS`.
-- uvicorn has no header or body read timeout: put a reverse proxy with timeouts in front of the service.
-- The body of a request is parsed before authentication, so an unauthenticated `POST` with malformed JSON gets `422` and costs parse time
-  up to `MAX_REQUEST_BYTES`. The size limit and the shared unauthenticated rate window bound this.
-- `docker compose stop` waits up to 130 seconds and uvicorn up to 125 seconds for running requests, because a request may take up to
-  `REQUEST_TIMEOUT_SECONDS` (120 by default).
+MIT. See [LICENSE](LICENSE).

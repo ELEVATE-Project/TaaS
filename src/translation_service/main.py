@@ -17,7 +17,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from translation_service import __version__
-from translation_service.api import compare, glossary, health, requests, translate
+from translation_service.api import compare, detect, glossary, health, requests, translate, transliterate_translate
 from translation_service.config import Settings, load_settings
 from translation_service.db.session import create_engine, create_sessionmaker
 from translation_service.errors import ERROR_BAD_REQUEST, ERROR_SERVICE
@@ -99,7 +99,7 @@ def create_app(
                        rate_limit_per_minute=settings.RATE_LIMIT_PER_MINUTE)
     app.add_middleware(RequestContextMiddleware)
 
-    for module in (health, translate, compare, glossary, requests):
+    for module in (health, translate, transliterate_translate, detect, compare, glossary, requests):
         app.include_router(module.router)
     install_openapi(app)
     return app

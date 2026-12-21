@@ -35,6 +35,7 @@ def _valid_unicode(value: str) -> bool:
 
 ItemStatus = Literal["ok", "failed", "needs_review"]
 GlossaryMode = Literal["off", "flag", "replace"]
+MAX_TOP_K = 5
 
 
 class StrictModel(BaseModel):
@@ -121,6 +122,44 @@ class TransliterateRequest(_TaskRequest):
     pass
 
 
+class TransliterateTranslateRequest(_TaskRequest):
+    """Romanized text (a language written in Latin letters) to another language, through the language's own script.
+
+    `source_language` is the language of the text ('kn' for Kannada written as 'nanage shikshaka aagabeku'), never 'en'. `model` is the
+    translation model and `transliteration_model` the one that spells the text in the language's own script; `provider`, `model` and
+    `transliteration_model` come together or not at all (then the deployment's defaults for translation and transliteration are used)."""
+    transliteration_model: str | None = Field(default=None, min_length=1, max_length=200, pattern=_NAME.pattern)
+    options: TranslateOptions = Field(default_factory=TranslateOptions)
+
+    @model_validator(mode="after")
+    def _romanized_rules(self):
+        if (self.provider is None) != (self.transliteration_model is None):
+            raise ValueError("provider, model and transliteration_model must be given together")
+        if self.source_language.lower() == "en":
+            raise ValueError("source_language must be the language of the Romanized text (for example 'kn'), not 'en'")
+        if self.source_language == self.target_language:
+            raise ValueError("source_language and target_language must differ")
+        return self
+
+
+class DetectLanguageRequest(StrictModel):
+    """The language of each text. `top_k` is how many guesses come back per text, best first (1 to 5)."""
+    provider: str | None = Field(default=None, min_length=1, max_length=50, pattern=_NAME.pattern)
+    model: str | None = Field(default=None, min_length=1, max_length=200, pattern=_NAME.pattern)
+    items: list[Item] = Field(min_length=1)
+    top_k: int = Field(default=1, ge=1, le=MAX_TOP_K)
+    trace: TraceInput | None = None
+
+    @model_validator(mode="after")
+    def _rules(self):
+        if (self.provider is None) != (self.model is None):
+            raise ValueError("provider and model must be given together")
+        ids = [item.id for item in self.items]
+        if len(set(ids)) != len(ids):
+            raise ValueError("item ids must be unique within a request")
+        return self
+
+
 class ItemError(StrictModel):
     kind: str
     message: str
@@ -171,3 +210,42 @@ class TaskResponse(StrictModel):
     results: list[ItemResult]
     usage: Usage
     glossary: GlossaryReport = Field(default_factory=GlossaryReport)
+
+
+class TransliterateTranslateItemResult(ItemResult):
+    """`text` is the translation; `transliterated_text` the spelling in the language's own script that it was made from (and that
+    the glossary was matched against)."""
+    transliterated_text: str | None = None
+
+
+class TransliterateTranslateResponse(StrictModel):
+    request_id: str
+    provider: str
+    model: str                                  # the translation model
+    transliteration_model: str
+    source_language: str
+    target_language: str
+    results: list[TransliterateTranslateItemResult]
+    usage: Usage
+    glossary: GlossaryReport = Field(default_factory=GlossaryReport)
+
+
+class DetectedLanguage(StrictModel):
+    language: str                               # the code the provider gave (lower case for Bhashini; Google's 'mni-Mtei' is 'mni')
+    script: str | None = None                   # ISO 15924 ('Latn', 'Knda', ...): the provider's value, else guessed from the letters
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class DetectionItemResult(StrictModel):
+    id: str
+    status: Literal["ok", "failed"]
+    predictions: list[DetectedLanguage] | None = None      # best first; absent for failed
+    error: ItemError | None = None
+
+
+class DetectLanguageResponse(StrictModel):
+    request_id: str
+    provider: str
+    model: str
+    results: list[DetectionItemResult]
+    usage: Usage

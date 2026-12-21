@@ -26,7 +26,8 @@ from google.oauth2 import service_account
 
 from translation_service.config import Settings
 from translation_service.errors import ERROR_AUTH, ERROR_BAD_REQUEST, ERROR_QUOTA, ERROR_SERVICE
-from translation_service.providers.base import ProviderError, Task
+from translation_service.providers.base import Prediction, ProviderError, Task
+from translation_service.providers.scripts import detect_script
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,9 @@ GOOGLE_LANGUAGE_CODES: dict[str, str] = {
     "gom": "gom", "mai": "mai", "doi": "doi",
     "mni": "mni-Mtei",
 }
+
+# Google code -> API code, for the languages this adapter knows ('mni-Mtei' is 'mni'); any other code is passed on as Google wrote it
+_API_CODES: dict[str, str] = {google: api for api, google in GOOGLE_LANGUAGE_CODES.items()}
 
 # What is worth another attempt: throttling, server side failures, timeouts, an interrupted network.
 _RETRYABLE = (
@@ -63,6 +67,11 @@ _BAD_REQUEST = (gexc.InvalidArgument, gexc.FailedPrecondition, ValueError)
 _AUTH = (gexc.PermissionDenied, gexc.Unauthenticated, auth_exc.RefreshError)
 
 _backoff_sleep = asyncio.sleep  # a module attribute so that tests can replace it
+
+
+def _api_code(google_code: str) -> str:
+    code = google_code.strip()
+    return _API_CODES.get(code, code)
 
 
 def _is_retryable(exc: BaseException) -> bool:
@@ -123,6 +132,7 @@ class GoogleProvider:
         self._parent = f"projects/{project}/locations/{location}"
         self._translation_models = settings.google_translation_models
         self._transliteration_models = settings.google_transliteration_models
+        self._detection_models = settings.google_detection_models
         self._max_batch_size = settings.GOOGLE_MAX_BATCH_SIZE
         self._timeout = settings.GOOGLE_TIMEOUT_SECONDS
         self._max_retries = settings.GOOGLE_MAX_RETRIES
@@ -189,6 +199,33 @@ class GoogleProvider:
     async def transliterate(self, texts: Sequence[str], source: str, target: str, model: str) -> list[str]:
         raise ProviderError("Google transliteration is not available", ERROR_BAD_REQUEST)
 
+    # ------------------------------------------------------------------ detection
+    def detection_models(self) -> tuple[str, ...]:
+        return self._detection_models
+
+    @property
+    def detect_batch_size(self) -> int:
+        """Google detects one text per call, so the core sends one text per chunk and runs the chunks concurrently."""
+        return 1
+
+    async def detect(self, texts: Sequence[str], model: str, top_k: int) -> list[list[Prediction]]:
+        """The `top_k` most likely languages of each text, best first. The model is the part after `models/` of the model path
+        (`language-detection/default`); one call per text. Google does not tell the script, so it is guessed from the text."""
+        if model not in self._detection_models:
+            raise ProviderError("model is not allowed for detection", ERROR_BAD_REQUEST)
+        if not 1 <= top_k <= 100:
+            raise ValueError("top_k must be between 1 and 100")
+        model_path = f"{self._parent}/models/{model}"
+        results: list[list[Prediction]] = []
+        for text in texts:
+            response = await self._detect_one(text, model_path)
+            found = [Prediction(language=_api_code(item.language_code), script=detect_script(text),
+                                confidence=round(float(item.confidence), 4))
+                     for item in response.languages if len(item.language_code) > 0 and 0.0 <= item.confidence <= 1.0]
+            found.sort(key=lambda prediction: prediction.confidence, reverse=True)
+            results.append(found[:top_k])
+        return results
+
     async def aclose(self) -> None:
         transport = getattr(self._client, "transport", None)
         if transport is None:
@@ -207,26 +244,40 @@ class GoogleProvider:
         return [item.translated_text for item in translations]
 
     async def _call_with_retries(self, batch: list[str], source: str, target: str, model_path: str):
+        return await self._retrying("translate", "translation", lambda: self._client.translate_text(
+            parent=self._parent,
+            contents=batch,
+            mime_type="text/plain",
+            source_language_code=source,
+            target_language_code=target,
+            model=model_path,
+            timeout=self._timeout,
+            retry=None,
+        ))
+
+    async def _detect_one(self, text: str, model_path: str):
+        return await self._retrying("detect", "detection", lambda: self._client.detect_language(
+            parent=self._parent,
+            content=text,
+            mime_type="text/plain",
+            model=model_path,
+            timeout=self._timeout,
+            retry=None,
+        ))
+
+    async def _retrying(self, action: str, noun: str, make_call):
+        """One Google call with the adapter's own retries; `action` and `noun` only word the log lines and the error message."""
         attempt = 0
         while True:
             try:
-                return await self._client.translate_text(
-                    parent=self._parent,
-                    contents=batch,
-                    mime_type="text/plain",
-                    source_language_code=source,
-                    target_language_code=target,
-                    model=model_path,
-                    timeout=self._timeout,
-                    retry=None,
-                )
+                return await make_call()
             except (gexc.GoogleAPICallError, gexc.RetryError, auth_exc.GoogleAuthError, OSError, ValueError) as exc:
                 reason = type(exc).__name__
                 if not _is_retryable(exc) or attempt >= self._max_retries:
-                    log.warning("google translate failed", extra={"reason": reason, "attempts": attempt + 1})
-                    raise ProviderError(f"Google translation failed ({reason})", _failure_kind(exc)) from None
+                    log.warning(f"google {action} failed", extra={"reason": reason, "attempts": attempt + 1})
+                    raise ProviderError(f"Google {noun} failed ({reason})", _failure_kind(exc)) from None
                 delay = self._backoff * (2 ** attempt)
                 attempt += 1
-                log.info("google translate will retry", extra={"reason": reason, "attempt": attempt, "delay_seconds": delay})
+                log.info(f"google {action} will retry", extra={"reason": reason, "attempt": attempt, "delay_seconds": delay})
                 await _backoff_sleep(delay)
 

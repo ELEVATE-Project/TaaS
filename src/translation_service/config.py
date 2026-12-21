@@ -19,6 +19,11 @@ BHASHINI_DEFAULT_TRANSLATION_MODELS = (
     "bhashini/bodhan/Indic-trans-v4,ai4bharat/indictrans-v2-all-gpu--t4,bhashini/iiith/nmt-all"
 )
 BHASHINI_DEFAULT_TRANSLITERATION_MODELS = "ai4bharat/indicxlit--cpu-fsv2"
+# the first one is the recommended model; none of the three is reliable on its own (see docs/providers.md)
+BHASHINI_DEFAULT_DETECTION_MODELS = (
+    "bhashini/iiiith/indic-lang-detection-all,bhashini/indic-lang-detection-all,bhashini/indic/tld"
+)
+GOOGLE_DEFAULT_DETECTION_MODELS = "language-detection/default"
 
 
 def split_list(text: str) -> tuple[str, ...]:
@@ -52,6 +57,8 @@ class Settings(BaseSettings):
     DEFAULT_TRANSLATION_MODEL: str = ""
     DEFAULT_TRANSLITERATION_PROVIDER: str = ""
     DEFAULT_TRANSLITERATION_MODEL: str = ""
+    DEFAULT_DETECTION_PROVIDER: str = ""
+    DEFAULT_DETECTION_MODEL: str = ""
 
     BHASHINI_TOKEN: SecretStr = Field(default=SecretStr(""), repr=False)
     BHASHINI_URL: str = "https://dhruva-api.bhashini.gov.in/services/inference/pipeline"
@@ -60,12 +67,14 @@ class Settings(BaseSettings):
     BHASHINI_MAX_BATCH_SIZE: int = 10
     BHASHINI_TRANSLATION_MODELS: str = BHASHINI_DEFAULT_TRANSLATION_MODELS
     BHASHINI_TRANSLITERATION_MODELS: str = BHASHINI_DEFAULT_TRANSLITERATION_MODELS
+    BHASHINI_DETECTION_MODELS: str = BHASHINI_DEFAULT_DETECTION_MODELS
 
     GOOGLE_PROJECT_ID: str = ""
     GOOGLE_LOCATION: str = "global"
     GOOGLE_APPLICATION_CREDENTIALS: str = ""        # path of the service account key file; never its content
     GOOGLE_TRANSLATION_MODELS: str = "general/nmt"
     GOOGLE_TRANSLITERATION_MODELS: str = ""         # empty until a transliteration model is confirmed (spike S1)
+    GOOGLE_DETECTION_MODELS: str = GOOGLE_DEFAULT_DETECTION_MODELS
     GOOGLE_MAX_BATCH_SIZE: int = 50
     GOOGLE_TIMEOUT_SECONDS: float = 60.0
     GOOGLE_MAX_RETRIES: int = 3
@@ -106,6 +115,14 @@ class Settings(BaseSettings):
     @property
     def bhashini_transliteration_models(self) -> tuple[str, ...]:
         return split_list(self.BHASHINI_TRANSLITERATION_MODELS)
+
+    @property
+    def bhashini_detection_models(self) -> tuple[str, ...]:
+        return split_list(self.BHASHINI_DETECTION_MODELS)
+
+    @property
+    def google_detection_models(self) -> tuple[str, ...]:
+        return split_list(self.GOOGLE_DETECTION_MODELS)
 
     @property
     def google_translation_models(self) -> tuple[str, ...]:
@@ -197,6 +214,7 @@ class Settings(BaseSettings):
         for task, provider, model in (
             ("TRANSLATION", self.DEFAULT_TRANSLATION_PROVIDER, self.DEFAULT_TRANSLATION_MODEL),
             ("TRANSLITERATION", self.DEFAULT_TRANSLITERATION_PROVIDER, self.DEFAULT_TRANSLITERATION_MODEL),
+            ("DETECTION", self.DEFAULT_DETECTION_PROVIDER, self.DEFAULT_DETECTION_MODEL),
         ):
             provider, model = provider.strip(), model.strip()
             if (len(provider) == 0) != (len(model) == 0):
@@ -204,24 +222,32 @@ class Settings(BaseSettings):
             if len(provider) == 0:
                 continue
             if provider not in providers:
-                raise ValueError(f"DEFAULT_{task}_PROVIDER {provider!r} is not in ALLOWED_PROVIDERS")
+                raise ValueError(f"DEFAULT_{task}_PROVIDER is not in ALLOWED_PROVIDERS")
             if model not in self.models_for(provider, task.lower()):
-                raise ValueError(f"DEFAULT_{task}_MODEL {model!r} is not an allowed {task.lower()} model of {provider}")
+                raise ValueError(f"DEFAULT_{task}_MODEL is not an allowed {task.lower()} model of DEFAULT_{task}_PROVIDER")
         return self
 
     # ------------------------------------------------------------------ helpers
     def models_for(self, provider: str, task: str) -> tuple[str, ...]:
-        """The allowed model names of a provider for 'translation' or 'transliteration'."""
+        """The allowed model names of a provider for 'translation', 'transliteration' or 'detection'."""
         if provider == "bhashini":
-            return self.bhashini_translation_models if task == "translation" else self.bhashini_transliteration_models
+            by_task = {"translation": self.bhashini_translation_models, "transliteration": self.bhashini_transliteration_models,
+                       "detection": self.bhashini_detection_models}
+            return by_task.get(task, ())
         if provider == "google":
-            return self.google_translation_models if task == "translation" else self.google_transliteration_models
+            by_task = {"translation": self.google_translation_models, "transliteration": self.google_transliteration_models,
+                       "detection": self.google_detection_models}
+            return by_task.get(task, ())
         return ()
 
     def default_for(self, task: str) -> tuple[str, str] | None:
-        """(provider, model) configured as the default of 'translation' or 'transliteration', or None when there is none."""
-        provider = self.DEFAULT_TRANSLATION_PROVIDER if task == "translation" else self.DEFAULT_TRANSLITERATION_PROVIDER
-        model = self.DEFAULT_TRANSLATION_MODEL if task == "translation" else self.DEFAULT_TRANSLITERATION_MODEL
+        """(provider, model) configured as the default of 'translation', 'transliteration' or 'detection', or None when there is none."""
+        pairs = {
+            "translation": (self.DEFAULT_TRANSLATION_PROVIDER, self.DEFAULT_TRANSLATION_MODEL),
+            "transliteration": (self.DEFAULT_TRANSLITERATION_PROVIDER, self.DEFAULT_TRANSLITERATION_MODEL),
+            "detection": (self.DEFAULT_DETECTION_PROVIDER, self.DEFAULT_DETECTION_MODEL),
+        }
+        provider, model = pairs[task]
         if len(provider.strip()) == 0:
             return None
         return provider.strip(), model.strip()

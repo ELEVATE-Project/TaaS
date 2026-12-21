@@ -1,6 +1,6 @@
 # Runbook
 
-Day-to-day operation of the translation service. Settings are in `configuration.md`. All commands run from the project root.
+Day-to-day operation of TaaS. Settings are in [Configuration](configuration.md). All commands run from the root of the repository.
 
 ## Start
 
@@ -45,15 +45,15 @@ command (from the image: `docker run --rm -e DATABASE_URL=... translation-servic
 There is no API for this on purpose. `scripts/add_service.py` talks to the database with `DATABASE_URL`:
 
 ```
-python scripts/add_service.py create-tenant --id mitra --name "Mitra"
-python scripts/add_service.py create-service --name analytics-service --tenant mitra
+python scripts/add_service.py create-tenant --id demo --name "Demo programme"
+python scripts/add_service.py create-service --name survey-analysis --tenant demo
 python scripts/add_service.py list
 ```
 
 Inside Docker Compose use the `admin` service (profile `tools`): it gets `DATABASE_URL` only, so no provider token is passed to it:
 
 ```
-docker compose --profile tools run --rm admin create-tenant --id mitra --name "Mitra"
+docker compose --profile tools run --rm admin create-tenant --id demo --name "Demo programme"
 docker compose --profile tools run --rm admin list
 ```
 
@@ -64,7 +64,7 @@ script with `DATABASE_URL` pointing at the published port (`postgresql+asyncpg:/
 ### Rotate a token
 
 ```
-python scripts/add_service.py rotate-token --service analytics-service
+python scripts/add_service.py rotate-token --service survey-analysis
 ```
 
 It prints the new `svc_...` token once; only its SHA-256 hash is stored, so it cannot be shown again. **The old token stops working at the
@@ -135,6 +135,32 @@ from cron or a scheduled job, for example `docker compose run --rm app translati
 - Look at the summary lines (`provider`, `error_kind`, `failed_items`) to see how widespread it is:
   `jq -c 'select(.event == "request" and .error_kind != null)'`.
 
+## Language detection and Romanized text: failure modes
+
+Detection is not stable (see [Providers and models](providers.md#language-detection)); a wrong guess is not a failure of the service. These are the
+failures the service itself reports.
+
+- **A detection item is `failed` with `kind: "service"` and the message `provider returned no language for this text`.** The provider answered, but
+  no guess had a usable language code and score, so nothing was left for that text. The other items are fine. Retry later; if it repeats for
+  the same text, try another detection model.
+- **Many detection items of Romanized text fail with `service` after a slow call, on `bhashini/indic-lang-detection-all`.** That model answers some
+  Latin-letter texts with an HTTP 500 (21 of 60 when we sent them one by one in our measurement). TaaS retries the whole call (with a wait between tries, so it
+  is slow) and, when it still fails, every text of that call, up to `BHASHINI_MAX_BATCH_SIZE`, comes back `failed` with kind `service`: only a rejection as a bad request is
+  retried text by text. One bad text can therefore fail its neighbours in the same call. When every item of the request fails this way, the call itself is
+  answered `502`, not a list of failed items. Use `bhashini/iiiith/indic-lang-detection-all` for such texts, or skip detection when you already know the language.
+- **A detection result has the language `unknown`.** That is the model's own answer, not a failure: it did not recognise the language (common for
+  Romanized text on the IIIT-H model). Treat it as "check this".
+- **A detection model reports a confidence that looks wrong.** `bhashini/indic/tld` mixes two scales (for example 0.9997 for one text and a
+  literal 100.0 for another). TaaS reads a number above 1 from that model as a percentage and divides it by 100. A number clearly above 1 from
+  any other model is dropped, and with it the guess. If you see many "no language" items after a provider change, check that the provider's score
+  scale did not change.
+- **`422 provider '<name>' cannot transliterate and translate in one call`.** The caller named a provider without transliteration (Google) for
+  `/v1/transliterate-translate`. Not an outage: the caller must use Bhashini. `GET /v1/providers` shows `transliterate_translate` per provider.
+- **`422 provider and model are required (no default is configured for detection)`.** `DEFAULT_DETECTION_PROVIDER` and `DEFAULT_DETECTION_MODEL`
+  are empty, which is the default. Set both, or have callers name them.
+- **`422` for a detection or transliteration model that is not allowed.** The model is not in `BHASHINI_DETECTION_MODELS` (or the other lists of
+  [Configuration](configuration.md)).
+
 ## Rate limit and request size
 
 `RATE_LIMIT_PER_MINUTE` (0 = everything below is off) works in two places:
@@ -166,7 +192,7 @@ turns out larger while it is read.
 - **Stopping.** `docker compose stop` waits up to 130 seconds (`stop_grace_period`) and uvicorn is started with
   `--timeout-graceful-shutdown 125`, so a request that is running (up to `REQUEST_TIMEOUT_SECONDS`, 120 by default) can finish. If you raise
   `REQUEST_TIMEOUT_SECONDS`, raise both numbers (the Dockerfile `CMD` and `stop_grace_period`) above it.
-- **Google** is implemented but switched off and not verified against the real service: see `enabling-google.md` before turning it on.
+- **Google** is implemented but switched off and not verified against the real service: see [Enabling Google](enabling-google.md) before turning it on.
 
 ## Add a provider
 

@@ -21,6 +21,16 @@ def response_of(texts: Sequence[str]) -> SimpleNamespace:
     return SimpleNamespace(translations=[SimpleNamespace(translated_text=text) for text in texts])
 
 
+def detection_of(guesses: Sequence[tuple[str, float]]) -> SimpleNamespace:
+    """Shaped like DetectLanguageResponse: `.languages[i].language_code` and `.confidence`."""
+    return SimpleNamespace(languages=[SimpleNamespace(language_code=code, confidence=confidence) for code, confidence in guesses])
+
+
+def kannada_and_hindi(kwargs: dict[str, Any]) -> list[tuple[str, float]]:
+    """The default fake detection: Kannada very likely, Hindi unlikely."""
+    return [("kn", 0.9), ("hi", 0.05)]
+
+
 @dataclass
 class FakeTransport:
     closed: int = 0
@@ -39,6 +49,8 @@ class FakeClient:
 
     script: list[Any] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
+    detect_script: list[Any] = field(default_factory=list)       # like `script`, for detect_language: guesses as (code, confidence) pairs
+    detect_calls: list[dict[str, Any]] = field(default_factory=list)
     transport: FakeTransport = field(default_factory=FakeTransport)
 
     async def translate_text(self, **kwargs: Any) -> SimpleNamespace:
@@ -51,6 +63,15 @@ class FakeClient:
         if isinstance(step, BaseException):
             raise step
         return response_of(step)
+
+    async def detect_language(self, **kwargs: Any) -> SimpleNamespace:
+        self.detect_calls.append(kwargs)
+        step: Any = self.detect_script.pop(0) if len(self.detect_script) > 0 else kannada_and_hindi
+        if callable(step) and not isinstance(step, BaseException):
+            step = step(kwargs)
+        if isinstance(step, BaseException):
+            raise step
+        return detection_of(step)
 
 
 class SleepRecorder:

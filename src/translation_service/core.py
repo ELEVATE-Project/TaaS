@@ -17,14 +17,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from translation_service.config import Settings
 from translation_service.errors import ERROR_AUTH, ERROR_BAD_REQUEST, ERROR_QUOTA, ERROR_SERVICE, ProviderError
 from translation_service.log import get_logger
-from translation_service.providers.base import Provider, Task
+from translation_service.providers.base import Detector, Prediction, Provider, Task, TransliterateTranslator, TwoStepText
 from translation_service.schemas import Item, ItemError
 
-Call = Callable[[list[str]], Awaitable[list[str]]]
+Call = Callable[[list[str]], Awaitable[list[Any]]]
+Convert = Callable[[Item, Any], "ItemOutcome"]
 
 logger = get_logger(__name__)
 
@@ -34,6 +36,7 @@ TIMEOUT_MESSAGE = "request timeout"
 UNEXPECTED_MESSAGE = "provider call failed"
 BAD_ANSWER_MESSAGE = "provider returned an unexpected answer"
 EMPTY_OUTPUT_MESSAGE = "provider returned an empty text"
+NO_PREDICTION_MESSAGE = "provider returned no language for this text"
 INVALID_OUTPUT_MESSAGE = "provider returned a text that is not valid Unicode"
 # when this many single-text retries of a rejected chunk all fail bad_request too, the rejection is systematic (wrong URL, wrong model,
 # unsupported shape), not one bad text: the rest of the chunk is not sent one by one
@@ -46,6 +49,8 @@ class ItemOutcome:
     status: str                       # 'ok' or 'failed'
     text: str | None = None
     error: ItemError | None = None
+    transliterated_text: str | None = None            # transliterate-translate: the native-script spelling the translation was made from
+    predictions: tuple[Prediction, ...] | None = None  # detection: the guesses, best first
 
 
 def _ok(item: Item, text: str) -> ItemOutcome:
@@ -78,9 +83,13 @@ async def _call(task: Task, provider: Provider, model: str, source: str, target:
         outputs = await provider.transliterate(texts, source, target, model)
     if not isinstance(outputs, list) or any(not isinstance(output, str) for output in outputs):
         raise ProviderError(BAD_ANSWER_MESSAGE, ERROR_SERVICE)
+    _check_count(outputs, texts)
+    return outputs
+
+
+def _check_count(outputs: list[Any], texts: list[str]) -> None:
     if len(outputs) != len(texts):
         raise ProviderError(f"asked for {len(texts)} outputs, got {len(outputs)}", ERROR_SERVICE)
-    return outputs
 
 
 async def execute_task(
@@ -90,6 +99,52 @@ async def execute_task(
     """`limiter` is the semaphore of this provider for the whole service (app.state.provider_limiters[name]), so
     MAX_CONCURRENT_PROVIDER_CALLS bounds the calls of all requests to that provider together, and a provider that hangs cannot
     take the slots of another."""
+    async def call(texts: list[str]) -> list[Any]:
+        return await _call(task, provider, model, source, target, texts)
+
+    return await _execute(items, call=call, convert=_from_output, batch_size=provider.batch_size, max_chars=provider.max_chars,
+                          settings=settings, limiter=limiter)
+
+
+async def execute_transliterate_translate(
+    *, provider: TransliterateTranslator, translation_model: str, transliteration_model: str, source: str, target: str,
+    items: Sequence[Item], settings: Settings, limiter: asyncio.Semaphore,
+) -> list[ItemOutcome]:
+    """Romanized texts of language `source` to `target`, through the native script, in one provider call per chunk. Same contract as
+    execute_task; an item is ok only when both the spelling and the translation are real texts."""
+    async def call(texts: list[str]) -> list[Any]:
+        outputs = await provider.transliterate_translate(texts, source, target, translation_model, transliteration_model)
+        if not isinstance(outputs, list) or any(not isinstance(output, TwoStepText) for output in outputs):
+            raise ProviderError(BAD_ANSWER_MESSAGE, ERROR_SERVICE)
+        if any(not isinstance(output.transliterated, str) or not isinstance(output.translated, str) for output in outputs):
+            raise ProviderError(BAD_ANSWER_MESSAGE, ERROR_SERVICE)
+        _check_count(outputs, texts)
+        return outputs
+
+    return await _execute(items, call=call, convert=_from_two_step, batch_size=provider.batch_size, max_chars=provider.max_chars,
+                          settings=settings, limiter=limiter)
+
+
+async def execute_detection(
+    *, provider: Detector, model: str, top_k: int, items: Sequence[Item], settings: Settings, limiter: asyncio.Semaphore,
+) -> list[ItemOutcome]:
+    """The language of each text. Same contract as execute_task; an item whose answer holds no usable guess is failed (service)."""
+    async def call(texts: list[str]) -> list[Any]:
+        outputs = await provider.detect(texts, model, top_k)
+        if not isinstance(outputs, list) or any(
+                not isinstance(guesses, list) or any(not isinstance(guess, Prediction) for guess in guesses) for guesses in outputs):
+            raise ProviderError(BAD_ANSWER_MESSAGE, ERROR_SERVICE)
+        _check_count(outputs, texts)
+        return outputs
+
+    return await _execute(items, call=call, convert=lambda item, output: _from_predictions(item, output, top_k),
+                          batch_size=provider.detect_batch_size, max_chars=None, settings=settings, limiter=limiter)
+
+
+async def _execute(items: Sequence[Item], *, call: Call, convert: Convert, batch_size: int, max_chars: int | None,
+                   settings: Settings, limiter: asyncio.Semaphore) -> list[ItemOutcome]:
+    """The shared run: too long texts fail without a call, the others go in chunks through `call` (one provider call per chunk,
+    under the provider's limiter) and every output is turned into an outcome by `convert`."""
     outcomes: list[ItemOutcome | None] = [None] * len(items)
     eligible: list[int] = []
     for position, item in enumerate(items):
@@ -99,11 +154,11 @@ async def execute_task(
             eligible.append(position)
 
     if len(eligible) > 0:
-        async def call(texts: list[str]) -> list[str]:
+        async def limited_call(texts: list[str]) -> list[Any]:
             async with limiter:
-                return await _call(task, provider, model, source, target, texts)
+                return await call(texts)
 
-        work = _run_eligible(call, provider.batch_size, provider.max_chars, items, eligible, outcomes)
+        work = _run_eligible(limited_call, convert, batch_size, max_chars, items, eligible, outcomes)
         try:
             await asyncio.wait_for(work, timeout=settings.REQUEST_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
@@ -116,6 +171,36 @@ async def execute_task(
                 outcomes[position] = _failed(items[position], ERROR_SERVICE, TIMEOUT_MESSAGE)
 
     return [outcome for outcome in outcomes if outcome is not None]
+
+
+def _from_two_step(item: Item, output: TwoStepText) -> ItemOutcome:
+    """Both the spelling and the translation must be real texts; the spelling is kept as the provider gave it (trimmed)."""
+    translated = _from_output(item, output.translated)
+    if translated.status == "failed":
+        return translated
+    spelled = _from_output(item, output.transliterated)
+    if spelled.status == "failed":
+        return spelled
+    return ItemOutcome(id=item.id, status="ok", text=translated.text, transliterated_text=spelled.text)
+
+
+def _encodable(value: str) -> bool:
+    """False for a lone surrogate: it would make the serialization of the whole response fail."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _from_predictions(item: Item, guesses: list[Prediction], top_k: int) -> ItemOutcome:
+    """The guesses sorted best first and cut to top_k (the provider already did, but the contract is checked here)."""
+    usable = [guess for guess in guesses if len(guess.language.strip()) > 0 and 0.0 <= guess.confidence <= 1.0
+              and _encodable(guess.language) and (guess.script is None or _encodable(guess.script))]
+    if len(usable) == 0:
+        return _failed(item, ERROR_SERVICE, NO_PREDICTION_MESSAGE)
+    usable.sort(key=lambda guess: guess.confidence, reverse=True)
+    return ItemOutcome(id=item.id, status="ok", predictions=tuple(usable[:top_k]))
 
 
 def _chunks(items: Sequence[Item], eligible: list[int], batch_size: int, max_chars: int | None) -> list[list[int]]:
@@ -136,7 +221,7 @@ def _chunks(items: Sequence[Item], eligible: list[int], batch_size: int, max_cha
     return chunks
 
 
-async def _run_eligible(call: Call, batch_size: int, max_chars: int | None, items: Sequence[Item], eligible: list[int],
+async def _run_eligible(call: Call, convert: Convert, batch_size: int, max_chars: int | None, items: Sequence[Item], eligible: list[int],
                         outcomes: list[ItemOutcome | None]) -> None:
     """Splits the eligible texts into chunks of the provider's batch size and character limit and sends the chunks concurrently
     (the limiter inside `call` bounds them); every result lands at its own position, so the order of the input is kept whatever
@@ -145,7 +230,7 @@ async def _run_eligible(call: Call, batch_size: int, max_chars: int | None, item
     being spread over the items."""
     chunks = _chunks(items, eligible, batch_size, max_chars)
     errors: dict[int, ProviderError] = {}
-    await _gather_all(_run_chunk(call, items, chunk, outcomes, errors) for chunk in chunks)
+    await _gather_all(_run_chunk(call, convert, items, chunk, outcomes, errors) for chunk in chunks)
 
     if len(errors) == len(eligible) and all(exc.kind in OUTAGE_KINDS for exc in errors.values()):
         raise errors[eligible[0]]
@@ -163,14 +248,14 @@ async def _gather_all(coroutines: Iterable[Awaitable[None]]) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def _run_chunk(call: Call, items: Sequence[Item], chunk: list[int], outcomes: list[ItemOutcome | None],
+async def _run_chunk(call: Call, convert: Convert, items: Sequence[Item], chunk: list[int], outcomes: list[ItemOutcome | None],
                      errors: dict[int, ProviderError]) -> None:
     try:
         outputs = await call([items[position].text for position in chunk])
     except ProviderError as exc:
         if exc.kind == ERROR_BAD_REQUEST and len(chunk) > 1:
             logger.warning("batch_rejected_retrying_one_by_one", texts=len(chunk), reason=exc.message)
-            await _retry_one_by_one(call, items, chunk, exc, outcomes, errors)
+            await _retry_one_by_one(call, convert, items, chunk, exc, outcomes, errors)
         else:
             for position in chunk:
                 _record_error(items, position, exc, outcomes, errors)
@@ -178,15 +263,15 @@ async def _run_chunk(call: Call, items: Sequence[Item], chunk: list[int], outcom
         _record_unexpected(items, chunk, exc, outcomes, errors)
     else:
         for position, output in zip(chunk, outputs, strict=True):
-            outcomes[position] = _from_output(items[position], output)
+            outcomes[position] = convert(items[position], output)
 
 
-async def _retry_one_by_one(call: Call, items: Sequence[Item], chunk: list[int], rejection: ProviderError,
+async def _retry_one_by_one(call: Call, convert: Convert, items: Sequence[Item], chunk: list[int], rejection: ProviderError,
                             outcomes: list[ItemOutcome | None], errors: dict[int, ProviderError]) -> None:
     """The first texts go alone. When all of them are rejected with bad_request as well the rejection is not about one text, so the
     rest of the chunk fails the same way without more calls (a wrong URL or model would otherwise cost one call per text)."""
     probes, rest = chunk[:SYSTEMATIC_REJECTION_PROBES], chunk[SYSTEMATIC_REJECTION_PROBES:]
-    await _gather_all(_run_one(call, items, position, outcomes, errors) for position in probes)
+    await _gather_all(_run_one(call, convert, items, position, outcomes, errors) for position in probes)
     if len(rest) == 0:
         return
     if all(position in errors and errors[position].kind == ERROR_BAD_REQUEST for position in probes):
@@ -194,10 +279,10 @@ async def _retry_one_by_one(call: Call, items: Sequence[Item], chunk: list[int],
         for position in rest:
             _record_error(items, position, errors[probes[0]], outcomes, errors)
         return
-    await _gather_all(_run_one(call, items, position, outcomes, errors) for position in rest)
+    await _gather_all(_run_one(call, convert, items, position, outcomes, errors) for position in rest)
 
 
-async def _run_one(call: Call, items: Sequence[Item], position: int, outcomes: list[ItemOutcome | None],
+async def _run_one(call: Call, convert: Convert, items: Sequence[Item], position: int, outcomes: list[ItemOutcome | None],
                    errors: dict[int, ProviderError]) -> None:
     try:
         outputs = await call([items[position].text])
@@ -206,7 +291,7 @@ async def _run_one(call: Call, items: Sequence[Item], position: int, outcomes: l
     except Exception as exc:
         _record_unexpected(items, [position], exc, outcomes, errors)
     else:
-        outcomes[position] = _from_output(items[position], outputs[0])
+        outcomes[position] = convert(items[position], outputs[0])
 
 
 def _record_error(items: Sequence[Item], position: int, exc: ProviderError, outcomes: list[ItemOutcome | None],

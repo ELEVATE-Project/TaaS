@@ -74,6 +74,27 @@
       },
       "CompareRequest": {
         "additionalProperties": false,
+        "example": {
+          "items": [
+            {
+              "id": "a",
+              "text": "ವ್ಯವಸಾಯ"
+            }
+          ],
+          "source_language": "kn",
+          "target_language": "en",
+          "targets": [
+            {
+              "model": "bhashini/bodhan/Indic-trans-v4",
+              "provider": "bhashini"
+            },
+            {
+              "model": "bhashini/iiith/nmt-all",
+              "provider": "bhashini"
+            }
+          ],
+          "task": "translate"
+        },
         "properties": {
           "items": {
             "items": {
@@ -130,6 +151,45 @@
       },
       "CompareResponse": {
         "additionalProperties": false,
+        "example": {
+          "request_id": "req_01MA7K0B2Y6N4Q8V0W3E5R7T9Z",
+          "results": [
+            {
+              "id": "a",
+              "outputs": [
+                {
+                  "model": "bhashini/bodhan/Indic-trans-v4",
+                  "provider": "bhashini",
+                  "status": "ok",
+                  "text": "Business"
+                },
+                {
+                  "model": "bhashini/iiith/nmt-all",
+                  "provider": "bhashini",
+                  "status": "ok",
+                  "text": "Agriculture"
+                }
+              ]
+            }
+          ],
+          "source_language": "kn",
+          "target_language": "en",
+          "targets": [
+            {
+              "failed": 0,
+              "model": "bhashini/bodhan/Indic-trans-v4",
+              "ok": 1,
+              "provider": "bhashini"
+            },
+            {
+              "failed": 0,
+              "model": "bhashini/iiith/nmt-all",
+              "ok": 1,
+              "provider": "bhashini"
+            }
+          ],
+          "task": "translate"
+        },
         "properties": {
           "request_id": {
             "title": "Request Id",
@@ -208,6 +268,9 @@
       },
       "ConfirmRequest": {
         "additionalProperties": false,
+        "example": {
+          "export_id": "6c1f6a1e-2f6b-5a0d-8f0e-0b9a6d6c2f10"
+        },
         "properties": {
           "export_id": {
             "format": "uuid",
@@ -223,6 +286,10 @@
       },
       "ConfirmResponse": {
         "additionalProperties": false,
+        "example": {
+          "confirmed": 1,
+          "export_id": "6c1f6a1e-2f6b-5a0d-8f0e-0b9a6d6c2f10"
+        },
         "properties": {
           "confirmed": {
             "title": "Confirmed",
@@ -244,6 +311,16 @@
       "Defaults": {
         "additionalProperties": false,
         "properties": {
+          "detection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "translation": {
             "anyOf": [
               {
@@ -268,8 +345,249 @@
         "title": "Defaults",
         "type": "object"
       },
+      "DetectLanguageRequest": {
+        "additionalProperties": false,
+        "description": "The language of each text. `top_k` is how many guesses come back per text, best first (1 to 5).",
+        "example": {
+          "items": [
+            {
+              "id": "response-19:1",
+              "text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು"
+            },
+            {
+              "id": "response-19:2",
+              "text": "nanage shikshaka aagabeku"
+            }
+          ],
+          "model": "bhashini/iiiith/indic-lang-detection-all",
+          "provider": "bhashini",
+          "top_k": 1
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9][A-Za-z0-9._/:+-]*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9][A-Za-z0-9._/:+-]*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "top_k": {
+            "default": 1,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DetectLanguageRequest",
+        "type": "object"
+      },
+      "DetectLanguageResponse": {
+        "additionalProperties": false,
+        "example": {
+          "model": "bhashini/iiiith/indic-lang-detection-all",
+          "provider": "bhashini",
+          "request_id": "req_01MAA4Y0C4E6G8J1L3N5Q7S9V2",
+          "results": [
+            {
+              "id": "response-19:1",
+              "predictions": [
+                {
+                  "confidence": 0.9978,
+                  "language": "kn",
+                  "script": "Knda"
+                }
+              ],
+              "status": "ok"
+            },
+            {
+              "id": "response-19:2",
+              "predictions": [
+                {
+                  "confidence": 0.86,
+                  "language": "unknown",
+                  "script": "Latn"
+                }
+              ],
+              "status": "ok"
+            }
+          ],
+          "usage": {
+            "chars": 43,
+            "failed": 0,
+            "items": 2
+          }
+        },
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DetectionItemResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "request_id",
+          "provider",
+          "model",
+          "results",
+          "usage"
+        ],
+        "title": "DetectLanguageResponse",
+        "type": "object"
+      },
+      "DetectedLanguage": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          }
+        },
+        "required": [
+          "language",
+          "confidence"
+        ],
+        "title": "DetectedLanguage",
+        "type": "object"
+      },
+      "DetectionItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "predictions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DetectedLanguage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predictions"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "DetectionItemResult",
+        "type": "object"
+      },
       "EntryCreate": {
         "additionalProperties": false,
+        "example": {
+          "also_ok": [
+            "agriculture",
+            "cultivation"
+          ],
+          "english_term": "farming",
+          "language": "kn",
+          "native_term": "ವ್ಯವಸಾಯ",
+          "note": "The model returns business",
+          "wrong_english": [
+            "business"
+          ]
+        },
         "properties": {
           "also_ok": {
             "items": {
@@ -319,6 +637,25 @@
       },
       "EntryOut": {
         "additionalProperties": false,
+        "example": {
+          "also_ok": [
+            "agriculture",
+            "cultivation"
+          ],
+          "created_at": "2026-12-19T09:58:40.120000Z",
+          "english_term": "farming",
+          "export_id": null,
+          "id": "0b0e3c5e-6a53-4c58-9d1a-6d0f7a3c9d11",
+          "language": "kn",
+          "native_term": "ವ್ಯವಸಾಯ",
+          "note": "The model returns business",
+          "sent_at": null,
+          "status": "ready",
+          "updated_at": "2026-12-19T10:02:11.480000Z",
+          "wrong_english": [
+            "business"
+          ]
+        },
         "properties": {
           "also_ok": {
             "items": {
@@ -427,6 +764,32 @@
       },
       "EntryPage": {
         "additionalProperties": false,
+        "example": {
+          "items": [
+            {
+              "also_ok": [
+                "agriculture",
+                "cultivation"
+              ],
+              "created_at": "2026-12-19T09:58:40.120000Z",
+              "english_term": "farming",
+              "export_id": null,
+              "id": "0b0e3c5e-6a53-4c58-9d1a-6d0f7a3c9d11",
+              "language": "kn",
+              "native_term": "ವ್ಯವಸಾಯ",
+              "note": "The model returns business",
+              "sent_at": null,
+              "status": "ready",
+              "updated_at": "2026-12-19T10:02:11.480000Z",
+              "wrong_english": [
+                "business"
+              ]
+            }
+          ],
+          "limit": 50,
+          "offset": 0,
+          "total": 1
+        },
         "properties": {
           "items": {
             "items": {
@@ -460,6 +823,9 @@
       "EntryUpdate": {
         "additionalProperties": false,
         "description": "Only the fields that are sent change. `note` can be set to null to clear it. Term fields need a draft or rejected entry.",
+        "example": {
+          "status": "ready"
+        },
         "properties": {
           "also_ok": {
             "anyOf": [
@@ -556,6 +922,9 @@
         "type": "object"
       },
       "ErrorDetail": {
+        "example": {
+          "detail": "Service is not authorised to act on behalf of tenant 'mitra'."
+        },
         "properties": {
           "detail": {
             "type": "string"
@@ -829,6 +1198,11 @@
             },
             "title": "Tasks",
             "type": "object"
+          },
+          "transliterate_translate": {
+            "default": false,
+            "title": "Transliterate Translate",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1022,6 +1396,47 @@
       },
       "TaskResponse": {
         "additionalProperties": false,
+        "example": {
+          "glossary": {
+            "applied": 1,
+            "flagged": 0,
+            "version": "2026-12-19T10:15:02.114233Z-3fa91c07"
+          },
+          "model": "bhashini/bodhan/Indic-trans-v4",
+          "provider": "bhashini",
+          "request_id": "req_01MA7JSF8R9ZFDAC91XNF6E9D4",
+          "results": [
+            {
+              "corrected": false,
+              "glossary": [],
+              "id": "response-17:3",
+              "status": "ok",
+              "text": "I want to become a teacher"
+            },
+            {
+              "corrected": true,
+              "glossary": [
+                {
+                  "action": "replaced",
+                  "entry_id": "0b0e3c5e-6a53-4c58-9d1a-6d0f7a3c9d11",
+                  "from": "Business",
+                  "term": "farming",
+                  "to": "Farming"
+                }
+              ],
+              "id": "response-17:4",
+              "status": "ok",
+              "text": "Farming"
+            }
+          ],
+          "source_language": "kn",
+          "target_language": "en",
+          "usage": {
+            "chars": 34,
+            "failed": 0,
+            "items": 2
+          }
+        },
         "properties": {
           "glossary": {
             "$ref": "#/components/schemas/GlossaryReport"
@@ -1108,6 +1523,28 @@
       },
       "TranslateRequest": {
         "additionalProperties": false,
+        "example": {
+          "items": [
+            {
+              "id": "response-17:3",
+              "text": "ನಾನು ಶಿಕ್ಷಕನಾಗಲು ಬಯಸುತ್ತೇನೆ"
+            },
+            {
+              "id": "response-17:4",
+              "text": "ವ್ಯವಸಾಯ"
+            }
+          ],
+          "model": "bhashini/bodhan/Indic-trans-v4",
+          "options": {
+            "glossary": "replace"
+          },
+          "provider": "bhashini",
+          "source_language": "kn",
+          "target_language": "en",
+          "trace": {
+            "caller_trace_id": "batch-2026-12-19-0042"
+          }
+        },
         "properties": {
           "items": {
             "items": {
@@ -1177,6 +1614,18 @@
       },
       "TransliterateRequest": {
         "additionalProperties": false,
+        "example": {
+          "items": [
+            {
+              "id": "place-1",
+              "text": "Mysuru"
+            }
+          ],
+          "model": "ai4bharat/indicxlit--cpu-fsv2",
+          "provider": "bhashini",
+          "source_language": "en",
+          "target_language": "kn"
+        },
         "properties": {
           "items": {
             "items": {
@@ -1241,6 +1690,256 @@
         "title": "TransliterateRequest",
         "type": "object"
       },
+      "TransliterateTranslateItemResult": {
+        "additionalProperties": false,
+        "description": "`text` is the translation; `transliterated_text` the spelling in the language's own script that it was made from (and that\nthe glossary was matched against).",
+        "properties": {
+          "corrected": {
+            "default": false,
+            "title": "Corrected",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/GlossaryAction"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed",
+              "needs_review"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "transliterated_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transliterated Text"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "TransliterateTranslateItemResult",
+        "type": "object"
+      },
+      "TransliterateTranslateRequest": {
+        "additionalProperties": false,
+        "description": "Romanized text (a language written in Latin letters) to another language, through the language's own script.\n\n`source_language` is the language of the text ('kn' for Kannada written as 'nanage shikshaka aagabeku'), never 'en'. `model` is the\ntranslation model and `transliteration_model` the one that spells the text in the language's own script; `provider`, `model` and\n`transliteration_model` come together or not at all (then the deployment's defaults for translation and transliteration are used).",
+        "example": {
+          "items": [
+            {
+              "id": "response-18:1",
+              "text": "nanage shikshaka aagabeku"
+            }
+          ],
+          "model": "bhashini/bodhan/Indic-trans-v4",
+          "options": {
+            "glossary": "off"
+          },
+          "provider": "bhashini",
+          "source_language": "kn",
+          "target_language": "en",
+          "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2"
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9][A-Za-z0-9._/:+-]*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TranslateOptions"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9][A-Za-z0-9._/:+-]*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "source_language": {
+            "title": "Source Language",
+            "type": "string"
+          },
+          "target_language": {
+            "default": "en",
+            "title": "Target Language",
+            "type": "string"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transliteration_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "[A-Za-z0-9][A-Za-z0-9._/:+-]*",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transliteration Model"
+          }
+        },
+        "required": [
+          "source_language",
+          "items"
+        ],
+        "title": "TransliterateTranslateRequest",
+        "type": "object"
+      },
+      "TransliterateTranslateResponse": {
+        "additionalProperties": false,
+        "example": {
+          "glossary": {
+            "applied": 0,
+            "flagged": 0
+          },
+          "model": "bhashini/bodhan/Indic-trans-v4",
+          "provider": "bhashini",
+          "request_id": "req_01MAA4XQ7N2H5B8D0F3J6K9M1P",
+          "results": [
+            {
+              "corrected": false,
+              "glossary": [],
+              "id": "response-18:1",
+              "status": "ok",
+              "text": "I want to be a teacher.",
+              "transliterated_text": "ನನಗೆ ಶಿಕ್ಷಕ ಆಗಬೇಕು"
+            }
+          ],
+          "source_language": "kn",
+          "target_language": "en",
+          "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
+          "usage": {
+            "chars": 25,
+            "failed": 0,
+            "items": 1
+          }
+        },
+        "properties": {
+          "glossary": {
+            "$ref": "#/components/schemas/GlossaryReport"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TransliterateTranslateItemResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "source_language": {
+            "title": "Source Language",
+            "type": "string"
+          },
+          "target_language": {
+            "title": "Target Language",
+            "type": "string"
+          },
+          "transliteration_model": {
+            "title": "Transliteration Model",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "request_id",
+          "provider",
+          "model",
+          "transliteration_model",
+          "source_language",
+          "target_language",
+          "results",
+          "usage"
+        ],
+        "title": "TransliterateTranslateResponse",
+        "type": "object"
+      },
       "Usage": {
         "additionalProperties": false,
         "properties": {
@@ -1267,13 +1966,6 @@
       },
       "ValidationError": {
         "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
           "loc": {
             "items": {
               "anyOf": [
@@ -1305,10 +1997,33 @@
         "title": "ValidationError",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "ServiceToken": {
+        "description": "The token of the calling service (`svc_...`), shown once when the service is created. Send it as `Authorization: Bearer svc_<token>`.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "TenantId": {
+        "description": "The tenant the call is made for. The calling service must have been granted this tenant.",
+        "in": "header",
+        "name": "X-Tenant-Id",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
-    "title": "translation-service",
+    "contact": {
+      "name": "ELEVATE, Education Leadership Platform by ShikshaLokam",
+      "url": "https://github.com/ELEVATE-Project/TaaS"
+    },
+    "description": "TaaS translates and transliterates short texts between Indian languages and English through Bhashini, translates Romanized text (an\nIndian language written in Latin letters) in one call, guesses the language of a text, and lets a team keep a glossary of corrections for\nwords a model is known to translate wrongly. It never stores the text you send.\n\n## Authentication\n\nEvery call under `/v1` needs two headers:\n\n- `Authorization: Bearer svc_<token>`: the token of the **calling service**, shown once when the service is created.\n- `X-Tenant-Id: <tenant>`: the **tenant** the call is made for. The calling service must have been granted that tenant.\n\n`/health` and `/ready` need no headers.\n\n## Conventions\n\n- Requests and responses are JSON (UTF-8). Every item you send has an `id` of your choosing; it comes back unchanged, so you can match\n  results to inputs.\n- A request is answered with **200 even when some items failed**: each item carries its own `status` (`ok`, `failed` or `needs_review`)\n  and, when it failed, an `error` with a `kind` (`auth`, `bad_request`, `service`, `quota`). Only a failure of the whole call is an\n  HTTP error.\n- Every response has an `X-Request-ID` header (`req_...`). You may send your own `X-Request-ID` header, or `trace.caller_trace_id` in the\n  body; it is stored as `caller_trace_id` and appears in the logs, so one call can be followed across systems.\n- The size limits (items per request, characters per text, request size) are configurable: `GET /v1/providers` returns the active ones.\n\n## Errors\n\nEvery error is `{\"detail\": \"<message>\"}`, except a request that fails validation (HTTP 422), whose `detail` is either a list of problems\n(`loc`, `msg`, `type`) or, for rules the service checks itself, one message. The statuses are 400 (missing `X-Tenant-Id`), 401, 403, 404,\n409 (a glossary change that is refused), 413 (body too large), 422, 429 (rate limit; see `Retry-After`), 502 (the provider failed for\nthe whole call) and 503 (provider quota, glossary or database unavailable).\n",
+    "license": {
+      "name": "MIT",
+      "url": "https://github.com/ELEVATE-Project/TaaS/blob/main/LICENSE"
+    },
+    "summary": "Translate and transliterate Indian-language text, with tenant auth and a glossary of corrections.",
+    "title": "TaaS: Translation as a Service",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
@@ -1332,9 +2047,10 @@
             "description": "Successful Response"
           }
         },
+        "security": [],
         "summary": "Liveness: the process is up",
         "tags": [
-          "health"
+          "Operations"
         ]
       }
     },
@@ -1351,14 +2067,16 @@
             "description": "Successful Response"
           }
         },
+        "security": [],
         "summary": "Readiness: the database is reachable and migrated, and a provider is configured",
         "tags": [
-          "health"
+          "Operations"
         ]
       }
     },
     "/v1/compare": {
       "post": {
+        "description": "Runs the same `items` through two to four provider and model pairs and returns every output next to each other. A pair that fails does not stop the others. Available only when the deployment sets `ENABLE_COMPARE=true`; otherwise the answer is 404. The glossary is not applied.",
         "operationId": "compare_v1_compare_post",
         "requestBody": {
           "content": {
@@ -1479,11 +2197,146 @@
             "description": "The provider's quota is exhausted, the glossary is unavailable, or the database is unavailable."
           }
         },
-        "summary": "Compare"
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Compare providers side by side",
+        "tags": [
+          "Compare"
+        ]
+      }
+    },
+    "/v1/detect-language": {
+      "post": {
+        "description": "Returns, for each text, up to `top_k` (1 to 5, default 1) guesses of its language, best first: the language code, the script (ISO 15924, for example `Latn` for Latin letters or `Knda` for Kannada) and a confidence between 0 and 1.\n\n**Treat the answer as a guess.** The detection models of Bhashini disagree with each other: on Romanized text or short answers they are often wrong, and a confidence is not a promise. Use the confidence, ask for several guesses with `top_k`, and have a person look at what is uncertain. The script is the provider's value when it gives one and otherwise is read from the letters of the text. Language codes are the provider's own; Google's `mni-Mtei` is returned as `mni`. The call needs `provider` and `model` together unless the deployment sets a detection default.",
+        "operationId": "detect_language_v1_detect_language_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetectLanguageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetectLanguageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "A required header is missing (X-Tenant-Id)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing, malformed or unknown bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The calling service may not act for this tenant."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The request body is larger than MAX_REQUEST_BYTES."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request: a list of problems, or one message for a rule the service itself checks."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Rate limit exceeded for the calling service (Retry-After says when to retry)."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The provider failed for the whole call (outage or rejected credentials), or the request deadline passed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The provider's quota is exhausted, the glossary is unavailable, or the database is unavailable."
+          }
+        },
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Detect the language of texts",
+        "tags": [
+          "Detect language"
+        ]
       }
     },
     "/v1/glossary/entries": {
       "get": {
+        "description": "Lists the calling tenant's entries in a fixed order (English term without regard to case, then language, native term and id), with paging (`limit`, `offset`) and the filters `status`, `language` and `q` (a search in the English and the native term).",
         "operationId": "list_entries_v1_glossary_entries_get",
         "parameters": [
           {
@@ -1657,12 +2510,19 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "List Entries",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "List glossary entries",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       },
       "post": {
+        "description": "Adds an entry in the status `draft`: an English term, its equivalent in one language, and optionally the English words that are also correct (`also_ok`) and the wrong English words the provider is known to produce (`wrong_english`). A draft never changes an output; move it to `ready` once a person has reviewed it. A duplicate answers 409.",
         "operationId": "create_entry_v1_glossary_entries_post",
         "requestBody": {
           "content": {
@@ -1773,14 +2633,21 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Create Entry",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Create a glossary entry",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       }
     },
     "/v1/glossary/entries/{entry_id}": {
       "delete": {
+        "description": "Deletes an entry that is still `draft` or `rejected`; any other entry answers 409.",
         "operationId": "delete_entry_v1_glossary_entries__entry_id__delete",
         "parameters": [
           {
@@ -1896,12 +2763,19 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Delete Entry",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Delete a glossary entry",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       },
       "get": {
+        "description": "Returns one entry of the calling tenant.",
         "operationId": "get_entry_v1_glossary_entries__entry_id__get",
         "parameters": [
           {
@@ -2014,12 +2888,19 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Get Entry",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Get one glossary entry",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       },
       "patch": {
+        "description": "Changes the note, the terms or the status of an entry. Allowed status moves: draft to ready or rejected; ready to draft or rejected; sent to accepted or rejected; rejected to draft. `sent` is reached only by confirming an export. The terms can be edited only while the entry is `draft` or `rejected`; any other change is refused with 409.",
         "operationId": "update_entry_v1_glossary_entries__entry_id__patch",
         "parameters": [
           {
@@ -2152,15 +3033,21 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Update Entry",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Change a glossary entry",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       }
     },
     "/v1/glossary/export": {
       "get": {
-        "description": "The entries in the Bhashini template layout. Every call writes an export id on the exported entries (header X-Export-Id, and in the\njson form); their status does not change until `POST /export/confirm` says the file reached Bhashini. The id follows the content:\nexporting unchanged entries again gives the same id, and an entry edited after an export leaves it, so only the latest content of an\nentry can be confirmed.",
+        "description": "Returns the entries as a spreadsheet (`xlsx`, the default), `csv` or `json` in the layout of the Bhashini glossary template: one row per English term and one column per language. The `X-Export-Id` header (and `export_id` in the JSON form) identifies the export so it can be confirmed after it has been sent. Cells that start with `=`, `+`, `-` or `@` are neutralised against spreadsheet formula injection.",
         "operationId": "export_entries_v1_glossary_export_get",
         "parameters": [
           {
@@ -2283,14 +3170,21 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Export Entries",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Export entries in the Bhashini glossary template format",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       }
     },
     "/v1/glossary/export/confirm": {
       "post": {
+        "description": "Moves the `ready` entries of the given export to `sent`. Only the latest export of an entry can be confirmed: an entry changed since, or a later export with different content or a different filter, replaces its export id. Exporting unchanged entries again with the same filter gives the same id, so that download can still be confirmed. Confirming twice confirms nothing the second time.",
         "operationId": "confirm_export_v1_glossary_export_confirm_post",
         "requestBody": {
           "content": {
@@ -2401,14 +3295,21 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Confirm Export",
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Mark an export as sent",
         "tags": [
-          "glossary"
+          "Glossary"
         ]
       }
     },
     "/v1/providers": {
       "get": {
+        "description": "Returns the providers this deployment has switched on, for each the models of the translation, transliteration and detection tasks (with the language codes each supports, where the provider lists them), whether it can serve `/v1/transliterate-translate`, the default provider and model per task, and the active limits.",
         "operationId": "providers_v1_providers_get",
         "responses": {
           "200": {
@@ -2482,7 +3383,16 @@
             "description": "The database is unavailable."
           }
         },
-        "summary": "Providers"
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "List providers, models, languages and limits",
+        "tags": [
+          "Providers"
+        ]
       }
     },
     "/v1/requests/{request_id}": {
@@ -2599,14 +3509,21 @@
             "description": "The database is unavailable."
           }
         },
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
         "summary": "What happened to one call",
         "tags": [
-          "requests"
+          "Requests"
         ]
       }
     },
     "/v1/translate": {
       "post": {
+        "description": "Translates the `items` from `source_language` into `target_language` (English by default) with the `provider` and `model` of the request. Both must be given together; when they are omitted the deployment's default for translation is used, and when it has none the request is refused.\n\nThe answer is 200 even when some items fail: each result has its own `status`. A text longer than the limit fails on its own without a provider call. The call is answered with 502 or 503 only when the provider failed for the whole call.\n\n**Glossary.** With `options.glossary` set to `flag` or `replace` and `target_language` `en`, the tenant's glossary entries that are `ready`, `sent` or `accepted` are applied to the output: `flag` marks an item that does not contain the expected English word as `needs_review`; `replace` also swaps a wrong word that was recorded for that term. See the Glossary guide.",
         "operationId": "translate_v1_translate_post",
         "requestBody": {
           "content": {
@@ -2717,11 +3634,21 @@
             "description": "The provider's quota is exhausted, the glossary is unavailable, or the database is unavailable."
           }
         },
-        "summary": "Translate"
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Translate texts",
+        "tags": [
+          "Translate"
+        ]
       }
     },
     "/v1/transliterate": {
       "post": {
+        "description": "Converts the spelling of each text from one language or script to another without translating it, for example a name written in Latin letters (`en`) into Kannada script (`kn`). It works like `/v1/translate`, with a transliteration model, and has no glossary option.",
         "operationId": "transliterate_v1_transliterate_post",
         "requestBody": {
           "content": {
@@ -2832,8 +3759,172 @@
             "description": "The provider's quota is exhausted, the glossary is unavailable, or the database is unavailable."
           }
         },
-        "summary": "Transliterate"
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Transliterate texts",
+        "tags": [
+          "Translate"
+        ]
+      }
+    },
+    "/v1/transliterate-translate": {
+      "post": {
+        "description": "For text in an Indian language written in Latin letters, such as `nanage shikshaka aagabeku` (Kannada). Each text is first spelled in the language's own script and then translated into `target_language` (English by default), in one provider call. `source_language` is the language of the text (`kn`), never `en`. `model` is the translation model and `transliteration_model` the model that does the spelling; `provider`, `model` and `transliteration_model` are given together, or all left out to use the deployment's defaults.\n\nEvery result has `text` (the translation) and `transliterated_text` (the native-script spelling in between), so a person can see where a wrong translation came from.\n\nOnly a provider that can do both steps may be used (Bhashini); Google has no transliteration and is refused with 422. With `options.glossary` set and `target_language` `en`, the glossary is matched against the native-script spelling.",
+        "operationId": "transliterate_translate_v1_transliterate_translate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransliterateTranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransliterateTranslateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "A required header is missing (X-Tenant-Id)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing, malformed or unknown bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The calling service may not act for this tenant."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The request body is larger than MAX_REQUEST_BYTES."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request: a list of problems, or one message for a rule the service itself checks."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Rate limit exceeded for the calling service (Retry-After says when to retry)."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The provider failed for the whole call (outage or rejected credentials), or the request deadline passed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The provider's quota is exhausted, the glossary is unavailable, or the database is unavailable."
+          }
+        },
+        "security": [
+          {
+            "ServiceToken": [],
+            "TenantId": []
+          }
+        ],
+        "summary": "Translate Romanized text",
+        "tags": [
+          "Translate"
+        ]
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "description": "Translate and transliterate texts. The provider and model are chosen in each request.",
+      "name": "Translate"
+    },
+    {
+      "description": "Guess the language of a text. **The guess is not reliable enough to act on without a check**: the available models disagree with each other, so read the confidence and send low-confidence texts to a person.",
+      "name": "Detect language"
+    },
+    {
+      "description": "What this deployment can do: providers, models, languages and limits.",
+      "name": "Providers"
+    },
+    {
+      "description": "Corrections for words a model translates wrongly, and their export in the Bhashini glossary template.",
+      "name": "Glossary"
+    },
+    {
+      "description": "Side-by-side output of several providers or models, for quality checks (switched off by default).",
+      "name": "Compare"
+    },
+    {
+      "description": "Look up what happened to one call.",
+      "name": "Requests"
+    },
+    {
+      "description": "Liveness and readiness, for load balancers and orchestrators.",
+      "name": "Operations"
+    }
+  ]
 }

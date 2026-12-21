@@ -5,7 +5,18 @@ template format so the Bhashini team can add the terms, and, while they catch up
 translation (`options.glossary` of the translate call). Entries belong to a tenant; another tenant's entry answers 404, never 403.
 
 Routes: `POST/GET /v1/glossary/entries`, `GET/PATCH/DELETE /v1/glossary/entries/{id}`, `GET /v1/glossary/export`,
-`POST /v1/glossary/export/confirm`.
+`POST /v1/glossary/export/confirm`. Requests and responses for each are in the [API guide](api/index.md#glossary-endpoints).
+
+## A worked example
+
+The Bhashini model `bhashini/bodhan/Indic-trans-v4` translates the Kannada word ವ್ಯವಸಾಯ (farming) as "business".
+
+1. Create an entry: English term `farming`, language `kn`, native term `ವ್ಯವಸಾಯ`, `wrong_english` `["business"]`, `also_ok` `["agriculture"]`. It starts as `draft`.
+2. A person on your team checks it and moves it to `ready` with `PATCH {"status": "ready"}`.
+3. Translate with `"options": {"glossary": "replace"}`. The source text contains ವ್ಯವಸಾಯ and the model's output contains "business", so
+   "My father does business" becomes "My father does farming" and the item is marked `corrected: true`. With `"flag"` the text stays and the item is `needs_review`.
+4. Export the `ready` entries (`GET /v1/glossary/export`), send the file to the Bhashini team and confirm the export. The entries become `sent`, and
+   when Bhashini has added the term you mark them `accepted`.
 
 ## Entry status
 
@@ -25,7 +36,7 @@ draft  --> ready  --> sent  --> accepted
 | `accepted` | none (final) |
 
 - A new entry is always `draft` (the API cannot create it in another status).
-- `ready` means a person (the support team) reviewed it. Only `ready`, `sent` and `accepted` entries act on translations; `draft` and
+- `ready` means a person reviewed it. Only `ready`, `sent` and `accepted` entries act on translations; `draft` and
   `rejected` never do.
 - `sent` is reached **only** by `POST /export/confirm`. A PATCH to `sent` is refused.
 - `accepted` is reached **by hand** with `PATCH {"status": "accepted"}` from `sent`, when the Bhashini team says the term is in their
@@ -74,8 +85,9 @@ rows that predate the rule. Cells that start with `=`, `+`, `-` or `@` are text 
 
 ## How entries act on a translation
 
-Only for `translate`, only for entries of the calling tenant whose `language` is the request's source language and whose status is
-`ready`, `sent` or `accepted` (plan section 6.4). Per item, entries are applied longest native term first; entries with the same native
+Only for `translate` and `transliterate-translate` (with `options.glossary` set and `target_language` `en`), only for entries of the calling tenant whose `language` is the request's source language and whose status is
+`ready`, `sent` or `accepted`. On `transliterate-translate` the entries are matched against the native-script spelling that the translation was made
+from (the `transliterated_text` of the result), not against the Latin letters you sent. Per item, entries are applied longest native term first; entries with the same native
 term all look at the same source, in English-term order.
 
 1. The entry applies when the source contains its native term (Unicode NFC, U+200C and U+200D ignored) starting at a word boundary; it may

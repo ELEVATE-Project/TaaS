@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from translation_service.errors import ProviderError  # re-exported: adapters raise it
 
-__all__ = ["Task", "Provider", "ProviderError"]
+__all__ = ["Task", "Provider", "ProviderError", "Prediction", "TwoStepText", "Detector", "TransliterateTranslator"]
 
 
 class Task(str, enum.Enum):
@@ -60,3 +61,46 @@ class Provider(Protocol):
     async def transliterate(self, texts: Sequence[str], source: str, target: str, model: str) -> list[str]: ...
 
     async def aclose(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class Prediction:
+    """One guess of a language detector: the language code (the provider's own code, lower case where it has none),
+    the script as an ISO 15924 code ('Latn', 'Knda', ...) or None, and the confidence between 0 and 1."""
+    language: str
+    script: str | None
+    confidence: float
+
+
+@dataclass(frozen=True)
+class TwoStepText:
+    """The result of transliterate-then-translate for one text: the native-script spelling and the translation of it."""
+    transliterated: str
+    translated: str
+
+
+@runtime_checkable
+class Detector(Protocol):
+    """Optional capability: language detection. A provider that has it adds these members to the Provider contract."""
+
+    def detection_models(self) -> tuple[str, ...]:
+        """The model names this deployment allows for detection (empty: detection is not offered)."""
+
+    @property
+    def detect_batch_size(self) -> int:
+        """Texts per provider detection request (the core splits the work into chunks of this size)."""
+
+    async def detect(self, texts: Sequence[str], model: str, top_k: int) -> list[list[Prediction]]:
+        """One list of at most `top_k` predictions per text, best first, same order as the texts. Raises ProviderError like the
+        other calls; never returns a different number of lists, never puts text in an error message."""
+
+
+@runtime_checkable
+class TransliterateTranslator(Protocol):
+    """Optional capability: Romanized text to native script to another language in one provider call."""
+
+    async def transliterate_translate(
+        self, texts: Sequence[str], source: str, target: str, translation_model: str, transliteration_model: str,
+    ) -> list[TwoStepText]:
+        """`source` is the language the Romanized text is in (for example 'kn'); the transliteration goes from 'en' (Latin script)
+        into `source`, the translation from `source` into `target`. One result per text, same order."""

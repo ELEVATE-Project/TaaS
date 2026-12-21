@@ -518,13 +518,17 @@ async def test_providers_lists_models_languages_defaults_and_limits(override_aut
     assert response.status_code == 200
     body = response.json()
     assert body["limits"] == {"max_items_per_request": 50, "max_text_chars": 1000, "max_request_bytes": 2048, "enable_compare": True}
-    assert body["defaults"] == {"translation": {"provider": "bhashini", "model": TRANSLATION_MODEL}, "transliteration": None}
+    assert body["defaults"] == {"translation": {"provider": "bhashini", "model": TRANSLATION_MODEL}, "transliteration": None,
+                                "detection": None}
     (bhashini,) = body["providers"]
     assert bhashini["name"] == "bhashini"
     translation = {m["model"]: m["languages"] for m in bhashini["tasks"]["translation"]}
     assert list(translation) == list(settings.bhashini_translation_models)
     assert "kn" in translation[TRANSLATION_MODEL] and len(translation[TRANSLATION_MODEL]) == 19
     assert [m["model"] for m in bhashini["tasks"]["transliteration"]] == [TRANSLITERATION_MODEL]
+    assert [m["model"] for m in bhashini["tasks"]["detection"]] == list(settings.bhashini_detection_models)
+    assert all(m["languages"] is None for m in bhashini["tasks"]["detection"])
+    assert bhashini["transliterate_translate"] is True
     assert TOKEN not in response.text
 
 
@@ -533,5 +537,5 @@ async def test_providers_shows_null_only_for_a_model_whose_languages_are_not_lis
     body = (await api.client.get("/v1/providers")).json()
     assert body["providers"] == [{"name": "bhashini", "tasks": {
         "translation": [{"model": TRANSLATION_MODEL, "languages": None}],
-        "transliteration": [{"model": TRANSLITERATION_MODEL, "languages": None}]}}]
-    assert body["defaults"] == {"translation": None, "transliteration": None}
+        "transliteration": [{"model": TRANSLITERATION_MODEL, "languages": None}]}, "transliterate_translate": False}]
+    assert body["defaults"] == {"translation": None, "transliteration": None, "detection": None}
