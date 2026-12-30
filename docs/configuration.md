@@ -225,6 +225,6 @@ container runs as uid 10001, so the file must be readable by that user.
 ## Variables that are not settings
 
 `docker-compose.yml` also reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (all `taas` by default), `POSTGRES_HOST_PORT`
-(`5433`) and `PORT` (`8000`) from the host environment. They configure the compose stack, not the service. The compose file builds
+(`5433`) and `PORT` (`8001`) from the host environment. They configure the compose stack, not the service. The compose file builds
 `DATABASE_URL` from the `POSTGRES_*` values and takes `BHASHINI_TOKEN` from your shell without a default (the `migrate` service gets `DATABASE_URL` only). Docker Compose reads the
 host's `ENV` variable too: if your shell sets `ENV` to something that is not `local`, `dev` or `prod`, the service stops at startup naming it.

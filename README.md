@@ -43,7 +43,7 @@ export BHASHINI_TOKEN=<your-bhashini-token>
 docker compose up --build
 ```
 
-This builds the image from source and starts Postgres, creates the tables and starts the service on <http://localhost:8000>. In a second terminal,
+This builds the image from source and starts Postgres, creates the tables and starts the service on <http://localhost:8001>. In a second terminal,
 create a tenant and a calling service (the token is printed once). Compose stops without `BHASHINI_TOKEN`, even for these admin commands, so
 export it again in this terminal (or put it in a `.env` file next to `docker-compose.yml`):
 
@@ -56,7 +56,7 @@ docker compose --profile tools run --rm admin create-service --name survey-analy
 Make a first call:
 
 ```bash
-curl -s http://localhost:8000/v1/translate \
+curl -s http://localhost:8001/v1/translate \
   -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
   -d '{"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "source_language": "hi", "target_language": "en",
        "items": [{"id": "answer-1", "text": "मुझे पढ़ना पसंद है"}]}'
@@ -71,7 +71,7 @@ curl -s http://localhost:8000/v1/translate \
 Romanized text, an Indian language written in Latin letters, is spelled in its own script and translated in one call, and the answer has both:
 
 ```bash
-curl -s http://localhost:8000/v1/transliterate-translate \
+curl -s http://localhost:8001/v1/transliterate-translate \
   -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
   -d '{"provider": "bhashini", "model": "bhashini/bodhan/Indic-trans-v4", "transliteration_model": "ai4bharat/indicxlit--cpu-fsv2",
        "source_language": "kn", "target_language": "en", "items": [{"id": "answer-2", "text": "nanage shikshaka aagabeku"}]}'
@@ -84,7 +84,7 @@ curl -s http://localhost:8000/v1/transliterate-translate \
 Guessing a language (read the caution in the note at the top first):
 
 ```bash
-curl -s http://localhost:8000/v1/detect-language \
+curl -s http://localhost:8001/v1/detect-language \
   -H "Authorization: Bearer <your-token>" -H "X-Tenant-Id: demo" -H "Content-Type: application/json" \
   -d '{"provider": "bhashini", "model": "bhashini/iiiith/indic-lang-detection-all", "top_k": 1,
        "items": [{"id": "answer-3", "text": "nanage shikshaka aagabeku"}]}'
@@ -150,7 +150,7 @@ pip install -e ".[dev]"
 cp .env.example .env                       # put your Bhashini token into BHASHINI_TOKEN
 docker compose up -d db                    # Postgres on 127.0.0.1:5433
 alembic upgrade head
-uvicorn translation_service.main:create_app --factory --reload
+uvicorn translation_service.main:create_app --factory --reload --port 8001
 ```
 
 ```bash

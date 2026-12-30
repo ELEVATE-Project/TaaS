@@ -4,7 +4,7 @@
 #   docker compose up --build
 #
 # Everything else has a safe local default and can be overridden from the host environment or a `.env` file next to this file.
-# The service listens on http://localhost:${PORT:-8000}; Postgres is published on 127.0.0.1:${POSTGRES_HOST_PORT:-5433} for scripts/add_service.py.
+# The service listens on http://localhost:${PORT:-8001}; Postgres is published on 127.0.0.1:${POSTGRES_HOST_PORT:-5433} for scripts/add_service.py.
 
 x-database-url: &database-url postgresql+asyncpg://${POSTGRES_USER:-taas}:${POSTGRES_PASSWORD:-taas}@db:5432/${POSTGRES_DB:-taas}
 
@@ -93,7 +93,7 @@ services:
     # a request may run REQUEST_TIMEOUT_SECONDS (120 by default): give running requests that long, plus a margin, to finish on `docker compose stop`
     stop_grace_period: 130s
     ports:
-      - "${PORT:-8000}:8000"
+      - "${PORT:-8001}:8001"
     depends_on:
       migrate:
         condition: service_completed_successfully

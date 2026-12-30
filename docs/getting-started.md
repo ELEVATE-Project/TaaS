@@ -18,11 +18,11 @@ docker compose up --build
 ```
 
 `docker compose` refuses to start when `BHASHINI_TOKEN` is not set, so every compose command (including the ones below) needs it in your
-shell. The service listens on port 8000 (set `PORT` to change it). In a second terminal, check that it is up:
+shell. The service listens on port 8001 (set `PORT` to change it). In a second terminal, check that it is up:
 
 ```bash
-curl -s http://localhost:8000/health
-curl -s http://localhost:8000/ready
+curl -s http://localhost:8001/health
+curl -s http://localhost:8001/ready
 ```
 
 ```json
@@ -58,7 +58,7 @@ Every call under `/v1` carries two headers: `Authorization: Bearer <token>` name
 acts for.
 
 ```bash
-export TAAS=http://localhost:8000
+export TAAS=http://localhost:8001
 export TOKEN=<your-token>
 ```
 
@@ -188,7 +188,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e .
 cp .env.example .env                     # then put your Bhashini token into BHASHINI_TOKEN
 alembic upgrade head                     # creates the tables
-uvicorn translation_service.main:create_app --factory --host 0.0.0.0 --port 8000
+uvicorn translation_service.main:create_app --factory --host 0.0.0.0 --port 8001
 ```
 
 The service, `alembic` and the helper scripts read `.env` in the working directory (a variable in the environment wins over the file). Create
@@ -208,7 +208,7 @@ must be reachable from inside the container, so `localhost` (the default of `.en
 
 ```bash
 docker run --rm -e DATABASE_URL=<your-database-url> taas alembic upgrade head
-docker run -d -p 8000:8000 --env-file .env -e DATABASE_URL=<your-database-url> taas
+docker run -d -p 8001:8001 --env-file .env -e DATABASE_URL=<your-database-url> taas
 ```
 
 Pass the same `DATABASE_URL` to both commands: the second one reads `.env`, whose `DATABASE_URL` points at `localhost`, which inside the

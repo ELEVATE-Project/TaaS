@@ -1,0 +1,64 @@
+# Dev server stack: the published image, a one-shot migration and the service. Postgres is NOT part of it: it already runs on the
+# server, and every setting (DATABASE_URL, BHASHINI_TOKEN, ...) comes from the .env file next to this file.
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml logs -f app
+#   docker compose -f docker-compose.dev.yml --profile tools run --rm admin create-tenant --id mitra --name Mitra
+#   docker compose -f docker-compose.dev.yml --profile tools run --rm admin create-service --name analytics --tenant mitra
+#
+# Upgrade: put TAAS_VERSION=<new tag> in .env (or export it), then run `up -d` again: the migration runs first, then the service
+# restarts on the new image.
+#
+# .env must contain at least (no quotes needed in compose, but the value after = must not have a trailing comment):
+#   DATABASE_URL=postgresql+asyncpg://<user>:<password>@localhost:5432/<database>   (the port of the REAL Postgres, usually 5432;
+#                                                                                   special characters in the password must be %-encoded)
+#   BHASHINI_TOKEN=<token>
+#   ENV=dev
+#   TAAS_PORT=8001            (optional, 8001 is the default)
+# The database and its user must exist already; the migration creates the tables.
+#
+# network_mode: host (Linux): the containers share the server's network, so `localhost` in DATABASE_URL is the server's Postgres, even
+# when Postgres listens on 127.0.0.1 only. The service then listens on port ${TAAS_PORT:-8001} of the server (compose ignores `ports:` in this mode).
+# If Postgres is on another machine, use its hostname in DATABASE_URL and you may remove `network_mode`, and then add
+# `ports: ["8001:8001"]` to the app.
+
+x-taas-image: &taas-image vivek797/taas:${TAAS_VERSION:-0.1.0}
+
+services:
+  migrate:
+    image: *taas-image
+    command: ["alembic", "upgrade", "head"]
+    env_file: .env
+    network_mode: host
+    restart: "no"
+
+  app:
+    image: *taas-image
+    env_file: .env
+    network_mode: host
+    # With host networking the service takes a port of the SERVER itself. Another service may already use 8001 there (check `ss -ltnp`):
+    # set TAAS_PORT to any free port in .env. The command repeats the image's own start command with that port.
+    command: ["uvicorn", "translation_service.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "${TAAS_PORT:-8001}",
+              "--no-access-log", "--timeout-graceful-shutdown", "125"]
+    # the image's own health check looks at a fixed port, so it is repeated here for the chosen port
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % (os.environ.get('TAAS_PORT') or '8001'), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    # a request may run REQUEST_TIMEOUT_SECONDS (120 by default): give running requests that long, plus a margin, to finish on stop
+    stop_grace_period: 130s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Tenants, calling services and tokens: `docker compose -f docker-compose.dev.yml --profile tools run --rm admin list`
+  admin:
+    image: *taas-image
+    profiles: [tools]
+    entrypoint: ["python", "scripts/add_service.py"]
+    env_file: .env
+    network_mode: host
+    restart: "no"

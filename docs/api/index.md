@@ -5,7 +5,7 @@ every field and schema, generated from the service's OpenAPI description.
 
 ## Base URL and formats
 
-TaaS is a plain HTTP service. The base URL is wherever you deployed it (`http://localhost:8000` when you run it as in
+TaaS is a plain HTTP service. The base URL is wherever you deployed it (`http://localhost:8001` when you run it as in
 [Getting started](../getting-started.md)); the examples use `$TAAS` for it. It speaks plain HTTP, so run it behind a TLS-terminating proxy or load
 balancer in production.
 
@@ -15,7 +15,7 @@ balancer in production.
 - The examples below are shown indented; the service sends compact JSON. Set these variables to run them:
 
 ```bash
-export TAAS=http://localhost:8000
+export TAAS=http://localhost:8001
 export TOKEN=<your-token>
 export TENANT=demo
 ```
