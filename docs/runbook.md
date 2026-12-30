@@ -9,15 +9,15 @@ With Docker (database, migration and service together):
 ```
 export BHASHINI_TOKEN=...            # from your secret store, never into a file in the repository
 docker compose up --build
-curl -s http://localhost:8000/health   # {"status":"ok","version":"..."}
-curl -s http://localhost:8000/ready    # {"status":"ready","checks":{...}}
+curl -s http://localhost:8001/health   # {"status":"ok","version":"..."}
+curl -s http://localhost:8001/ready    # {"status":"ready","checks":{...}}
 ```
 
 Without Docker: set the variables of `.env.example` (a `.env` file works), run the migration, then start the app:
 
 ```
 alembic upgrade head
-uvicorn translation_service.main:create_app --factory --host 0.0.0.0 --port 8000
+uvicorn translation_service.main:create_app --factory --host 0.0.0.0 --port 8001
 ```
 
 The service refuses to start when a setting is wrong and prints which variable. Outside production (`ENV` is not `prod`) `/docs`, `/redoc`

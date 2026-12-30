@@ -131,12 +131,12 @@ jobs:
       # until the first query). This catches a broken image (missing file, wrong entrypoint, import error) before anything is pushed.
       - name: Start the image and call /health
         run: |
-          docker run -d --name taas-ci -p 8000:8000 \
+          docker run -d --name taas-ci -p 8001:8001 \
             -e DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/taas \
             -e BHASHINI_TOKEN=dummy-token-for-the-start-up-check \
             translation-service:ci
           for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health; then
+            if curl -fsS http://127.0.0.1:8001/health; then
               echo
               docker rm -f taas-ci
               exit 0

@@ -93,12 +93,12 @@ jobs:
       # The candidate must start and answer /health before it is published.
       - name: Start the candidate and call /health
         run: |
-          docker run -d --name taas-candidate -p 8000:8000 \
+          docker run -d --name taas-candidate -p 8001:8001 \
             -e DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/taas \
             -e BHASHINI_TOKEN=dummy-token-for-the-start-up-check \
             translation-service:candidate
           for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health; then
+            if curl -fsS http://127.0.0.1:8001/health; then
               echo
               docker rm -f taas-candidate
               exit 0
