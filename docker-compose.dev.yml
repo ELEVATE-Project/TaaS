@@ -42,7 +42,7 @@ services:
               "--no-access-log", "--timeout-graceful-shutdown", "125"]
     # the image's own health check looks at a fixed port, so it is repeated here for the chosen port
     healthcheck:
-      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % (os.environ.get('TAAS_PORT') or '8001'), timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${TAAS_PORT:-8001}/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       start_period: 15s
